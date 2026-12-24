@@ -1,0 +1,5 @@
+node_modules
+dist
+# The example plan is private: never commit drawings
+*.dwg
+*.dxf

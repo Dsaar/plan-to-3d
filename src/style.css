@@ -1,0 +1,7 @@
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #1f2933; }
+main { max-width: 900px; margin: 0 auto; padding: 24px; }
+.tables { display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; }
+caption { text-align: start; font-weight: 600; }
+td { padding: 2px 16px 2px 0; }
+td:last-child { text-align: end; font-variant-numeric: tabular-nums; }
+[role='alert'] { color: #b42318; }
