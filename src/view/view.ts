@@ -1,0 +1,68 @@
+import type { Point } from '../dwg/transform';
+
+/**
+ * Where the camera is: screen = drawing * scale + offset.
+ * Drawings have y pointing up and screens have y pointing down, so y flips.
+ */
+export interface View {
+	scale: number;
+	offsetX: number;
+	offsetY: number;
+}
+
+export interface Bounds {
+	minX: number; minY: number;
+	maxX: number; maxY: number;
+}
+
+export function toScreen(view: View, p: Point): Point {
+	return { x: p.x * view.scale + view.offsetX, y: -p.y * view.scale + view.offsetY };
+}
+
+export function pan(view: View, dx: number, dy: number): View {
+	return { ...view, offsetX: view.offsetX + dx, offsetY: view.offsetY + dy };
+}
+
+/** Zooms while keeping the drawing point under `at` (in screen pixels) in place. */
+export function zoomAt(view: View, at: Point, factor: number): View {
+	const scale = Math.min(100, Math.max(0.001, view.scale * factor));
+	const applied = scale / view.scale;
+	return {
+		scale,
+		offsetX: at.x - (at.x - view.offsetX) * applied,
+		offsetY: at.y - (at.y - view.offsetY) * applied,
+	};
+}
+
+export function fit(bounds: Bounds, width: number, height: number): View {
+	const scale = 0.92 * Math.min(
+		width / Math.max(1, bounds.maxX - bounds.minX),
+		height / Math.max(1, bounds.maxY - bounds.minY),
+	);
+	return {
+		scale,
+		offsetX: width / 2 - ((bounds.minX + bounds.maxX) / 2) * scale,
+		offsetY: height / 2 + ((bounds.minY + bounds.maxY) / 2) * scale,
+	};
+}
+
+/**
+ * The area that holds the drawing. Real files sometimes have a stray line far
+ * away, which would shrink the plan to a dot. So if the outermost 0.5% of
+ * points makes the area more than 3 times bigger, those points are ignored.
+ */
+export function mainBounds(points: Point[]): Bounds {
+	const [minX, maxX] = mainRange(points.map((p) => p.x));
+	const [minY, maxY] = mainRange(points.map((p) => p.y));
+	return { minX, minY, maxX, maxY };
+}
+
+function mainRange(values: number[]): [number, number] {
+	if (values.length === 0) return [0, 1];
+	values.sort((a, b) => a - b);
+	const last = values.length - 1;
+	const cut = Math.floor(values.length * 0.005);
+	const all: [number, number] = [values[0], values[last]];
+	const trimmed: [number, number] = [values[cut], values[last - cut]];
+	return all[1] - all[0] > 3 * (trimmed[1] - trimmed[0]) ? trimmed : all;
+}
