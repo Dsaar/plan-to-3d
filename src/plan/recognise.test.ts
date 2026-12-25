@@ -23,7 +23,7 @@ interface Style {
 }
 
 function flat({ unitsPerCm = 1, turn = 0, hatch = false, partitionLayer = 'K-7' }: Style): FlatDrawing {
-	const drawing: FlatDrawing = { strokes: [], fills: [], symbols: [], notDrawn: {}, hidden: 0 };
+	const drawing: FlatDrawing = { strokes: [], fills: [], symbols: [], labels: [], notDrawn: {}, hidden: 0 };
 	const place = ([x, y]: number[]): Point => ({
 		x: (x * Math.cos(turn) - y * Math.sin(turn) + 5000) * unitsPerCm,
 		y: (x * Math.sin(turn) + y * Math.cos(turn) - 900) * unitsPerCm,
@@ -67,11 +67,19 @@ function flat({ unitsPerCm = 1, turn = 0, hatch = false, partitionLayer = 'K-7' 
 	return drawing;
 }
 
+/** A label typed in Hebrew while the keyboard was set to English, as in the example file. */
+const labels = [
+	{ text: 'j/ahbv', at: { x: 5150, y: -700 } },
+	{ text: 'Living room', at: { x: 5550, y: -700 } },
+];
+
 const summary = (walls: Wall[]) =>
 	walls.map((wall) => `${Math.round(lengthOf(wall))} x ${Math.round(wall.thickness)}`).sort();
 
-/** Measured along the centre lines, from corner to corner. */
-const EXPECTED = ['780 x 20', '580 x 20', '580 x 20', '390 x 20', '270 x 20', '90 x 10', '400 x 10'].sort();
+/** Measured along the centre lines, from corner to corner, straight on through doors and windows. */
+const EXPECTED = ['780 x 20', '780 x 20', '580 x 20', '580 x 20', '580 x 10'].sort();
+const openingsIn = (walls: Wall[]) =>
+	walls.flatMap((wall) => wall.openings.map(({ kind, width }) => `${kind} ${Math.round(width)}`)).sort();
 
 describe('recognise', () => {
 	const styles: [string, Style, number][] = [
@@ -83,9 +91,18 @@ describe('recognise', () => {
 		['hatched, in mm, at an angle', { hatch: true, unitsPerCm: 10, turn: -0.7 }, 4],
 	];
 	it.each(styles)('finds every wall and no furniture: %s', (_, style, unitCode) => {
-		const { walls } = recognise(flat(style), unitCode);
+		const { walls, rooms } = recognise(flat(style), unitCode);
 		expect(summary(walls)).toEqual(EXPECTED);
 		expect(walls.every((wall) => wall.sure)).toBe(true);
+		expect(openingsIn(walls)).toEqual(['door 90', 'window 120']);
+		// 280 x 560 and 470 x 560 cm, between the inner faces of the walls.
+		expect(rooms.map(({ area }) => area.toFixed(2)).sort()).toEqual(['15.68', '26.32']);
+	});
+
+	it('names the rooms, also from garbled text', () => {
+		const { rooms } = recognise({ ...flat({}), labels }, 5);
+		expect(rooms.map(({ name }) => name).sort()).toEqual(['Living room', 'ח.שינה']);
+		expect(rooms.every(({ home }) => home)).toBe(true);
 	});
 
 	it('works out the unit from the doors when the file does not say', () => {
@@ -104,7 +121,7 @@ describe('recognise', () => {
 	it('finds a wall on the wrong layer, but says it is not sure', () => {
 		const { walls } = recognise(flat({ hatch: true, partitionLayer: 'mobilier' }), 5);
 		const partition = walls.filter((wall) => Math.round(wall.thickness) === 10);
-		expect(summary(partition)).toEqual(['400 x 10', '90 x 10']);
+		expect(summary(partition)).toEqual(['580 x 10']);
 		expect(partition.every((wall) => !wall.sure)).toBe(true);
 	});
 
@@ -123,7 +140,7 @@ describe('recognise', () => {
 	});
 
 	it('says so when there is nothing to find, instead of failing', () => {
-		const empty: FlatDrawing = { strokes: [], fills: [], symbols: [], notDrawn: {}, hidden: 0 };
+		const empty: FlatDrawing = { strokes: [], fills: [], symbols: [], labels: [], notDrawn: {}, hidden: 0 };
 		expect(recognise(empty, 5).warnings.join()).toMatch(/no lines/);
 		const scribble = { layer: '0', type: 'LINE', symbol: null, points: [{ x: 0, y: 0 }, { x: 100, y: 30 }] };
 		const result = recognise({ ...empty, strokes: [scribble] }, 5);

@@ -1,5 +1,5 @@
 import {
-	Arc, Circle, Ellipse, Hatch, Insert, Line, LwPolyline, Spline,
+	Arc, Circle, Ellipse, Hatch, Insert, Line, LwPolyline, MText, Spline, TextEntity,
 	type BlockRecord, type Entity,
 } from '@node-projects/acad-ts';
 import { arcPoints, bulgePoints, counterClockwiseSweep } from './curves';
@@ -22,6 +22,12 @@ export interface Fill {
 	symbol: number | null;
 }
 
+/** A piece of text, exactly as the file stores it. */
+export interface Label {
+	text: string;
+	at: Point;
+}
+
 /** One placed symbol, such as a door or a bed. Symbols can contain symbols. */
 export interface PlacedSymbol {
 	name: string;
@@ -32,6 +38,7 @@ export interface FlatDrawing {
 	strokes: Stroke[];
 	fills: Fill[];
 	symbols: PlacedSymbol[];
+	labels: Label[];
 	/** How many entities we did not turn into strokes, by type. */
 	notDrawn: Record<string, number>;
 	/** Entities left out because the architect switched their layer off. */
@@ -44,7 +51,7 @@ const FROZEN = 1;
 
 /** Unpacks every symbol, so what is left is plain strokes in one coordinate system. */
 export function flatten(modelSpace: BlockRecord): FlatDrawing {
-	const result: FlatDrawing = { strokes: [], fills: [], symbols: [], notDrawn: {}, hidden: 0 };
+	const result: FlatDrawing = { strokes: [], fills: [], symbols: [], labels: [], notDrawn: {}, hidden: 0 };
 	visit(modelSpace, IDENTITY, null, null, [], result);
 	return result;
 }
@@ -86,6 +93,13 @@ function visit(
 				.filter((loop) => loop.length > 2);
 			if (loops.length > 0) result.fills.push({ layer, loops, symbol });
 			else skip(result, 'HATCH');
+			continue;
+		}
+
+		if (entity instanceof TextEntity || entity instanceof MText) {
+			// Text is anchored at a corner in drawing coordinates, except that mirrored text needs facing().
+			const place = entity instanceof TextEntity ? combine(transform, facing(entity.normal)) : transform;
+			result.labels.push({ text: entity.value, at: apply(place, entity.insertPoint) });
 			continue;
 		}
 

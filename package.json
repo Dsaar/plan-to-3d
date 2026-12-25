@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@node-projects/acad-ts": "^3.10.0",
+    "clipper2-ts": "^3.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

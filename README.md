@@ -12,6 +12,7 @@ Run the tests with `npm test`.
 1. Open a DWG in the browser, off the main thread.
 2. Unpack every symbol into plain lines and draw the plan, with pan and zoom.
 3. Find the walls: pick the right drawing and unit, then measure each wall's length and thickness.
+4. Find doors, windows, rooms and balconies, and tell the apartment from the rest of the building.
 
 ## How walls are found
 
@@ -21,3 +22,11 @@ Run the tests with `npm test`.
 4. `src/plan/strips.ts`: lists the space between each pair of neighbouring parallel lines.
 5. `src/plan/walls.ts`: decides which strips are wall, starting from hatching or from the layer whose lines pair up best. Layer names are never read.
 6. `src/plan/boxes.ts`: joins strips into whole walls and measures them along the centre line.
+
+## How the rest is found
+
+1. `src/plan/openings.ts`: a gap between two pieces of one wall is an opening when a door swing or glass is drawn in it. The wall then runs on through it.
+2. `src/plan/outline.ts`: merges all walls into one shape. Every hole left in it is an enclosed space.
+3. `src/plan/labels.ts`: reads room names, also when the Hebrew is garbled. Names never decide the shape of a room.
+4. `src/plan/rooms.ts`: measures the rooms to the inner faces of the walls, and picks the ones that belong to the apartment.
+5. `src/plan/balconies.ts`: steps out through each door and looks for a parapet that closes off the space.

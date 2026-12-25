@@ -4,7 +4,7 @@ import type { Point } from '../dwg/transform';
 export interface DoorSwing {
 	hinge: Point;
 	radius: number;
-	/** Where the door panel ends when open and when closed, in no fixed order. */
+	/** Where the door ends when open and when closed, in no fixed order. */
 	ends: [Point, Point];
 }
 
@@ -21,10 +21,18 @@ export function findDoorSwings(strokes: Stroke[]): DoorSwing[] {
 		if (type === 'LINE') lines.push([points[0], points[1]]);
 		else if (type === 'LWPOLYLINE') for (let i = 1; i < points.length; i++) lines.push([points[i - 1], points[i]]);
 	}
-	return strokes.flatMap((stroke) => quarterCircle(stroke) ?? []).filter((swing) => hasPanel(swing, lines));
+	return joinArcs(strokes.flatMap((stroke) => arcOf(stroke) ?? []))
+		.filter(({ sweep }) => sweep > 75 && sweep < 105)
+		.filter((arc) => hasPanel(arc, lines))
+		.map(({ hinge, radius, ends }) => ({ hinge, radius, ends }));
 }
 
-function quarterCircle({ type, points }: Stroke): DoorSwing | null {
+interface Arc extends DoorSwing {
+	/** In degrees. A door swings through about 90. */
+	sweep: number;
+}
+
+function arcOf({ type, points }: Stroke): Arc | null {
 	if (type !== 'ARC' || points.length < 3) return null;
 	const from = points[0];
 	const to = points[points.length - 1];
@@ -34,14 +42,36 @@ function quarterCircle({ type, points }: Stroke): DoorSwing | null {
 	const chordMiddle = between(from, to);
 	// How far the middle of the arc bulges out from the line between its ends.
 	const bulge = distance(middle, chordMiddle);
-	const sweep = 4 * Math.atan2(2 * bulge, chord) * (180 / Math.PI);
-	if (sweep < 75 || sweep > 105) return null;
+	if (bulge === 0) return null;
 	const radius = (chord * chord / 4 + bulge * bulge) / (2 * bulge);
 	const hinge = {
 		x: middle.x + ((chordMiddle.x - middle.x) / bulge) * radius,
 		y: middle.y + ((chordMiddle.y - middle.y) / bulge) * radius,
 	};
-	return { hinge, radius, ends: [from, to] };
+	return { hinge, radius, ends: [from, to], sweep: 4 * Math.atan2(2 * bulge, chord) * (180 / Math.PI) };
+}
+
+/** An arc is sometimes cut into pieces where other lines cross it. Pieces of one circle that touch are one arc. */
+function joinArcs(arcs: Arc[]): Arc[] {
+	const joined: Arc[] = [];
+	for (const arc of arcs) {
+		const near = arc.radius * 0.03;
+		const touches = (other: Arc) =>
+			Math.abs(other.radius - arc.radius) < near && distance(other.hinge, arc.hinge) < near &&
+			other.sweep + arc.sweep < 105 &&
+			other.ends.some((a) => arc.ends.some((b) => distance(a, b) < near));
+		const i = joined.findIndex(touches);
+		if (i < 0) {
+			joined.push(arc);
+			continue;
+		}
+		const other = joined[i];
+		// The two ends that do not touch are the ends of the whole arc.
+		const pairs = other.ends.flatMap((a) => arc.ends.map((b): [Point, Point] => [a, b]));
+		const ends = pairs.reduce((a, b) => (distance(...b) > distance(...a) ? b : a));
+		joined[i] = { ...(other.sweep > arc.sweep ? other : arc), ends, sweep: other.sweep + arc.sweep };
+	}
+	return joined;
 }
 
 function hasPanel({ hinge, radius, ends }: DoorSwing, lines: [Point, Point][]): boolean {

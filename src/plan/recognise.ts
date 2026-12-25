@@ -1,9 +1,14 @@
 import type { FlatDrawing, Stroke } from '../dwg/flatten';
 import type { Point } from '../dwg/transform';
 import type { Bounds } from '../view/view';
+import { checkOpenings, findBalconies } from './balconies';
 import { findDoorSwings } from './doorSwings';
 import type { Segment } from './faces';
 import { fillArea } from './fills';
+import { findRoomLabels, type RoomLabel } from './labels';
+import { findOpenings } from './openings';
+import { isInside } from './outline';
+import { chooseHome, findPassages, findRooms, isHomeWall, type Room } from './rooms';
 import { boundsOf, findSheets, type Sheet } from './sheets';
 import { guessUnit, UNITS, type Unit } from './units';
 import { findWalls, type Wall } from './walls';
@@ -22,6 +27,10 @@ export interface Plan {
 	sheet: number;
 	strokes: Stroke[];
 	walls: Wall[];
+	/** The low walls and railings around the balconies. */
+	parapets: Wall[];
+	/** Rooms and balconies. */
+	rooms: Room[];
 	warnings: string[];
 }
 
@@ -38,32 +47,74 @@ export function recognise(drawing: FlatDrawing, statedUnit: number, choices: Cho
 	const strokes = drawing.strokes.map((stroke) => ({ ...stroke, points: stroke.points.map(toCm) }));
 	const sheets = findSheets(strokes, swings.map(({ hinge }) => toCm(hinge)));
 	const sheet = choices.sheet !== undefined && choices.sheet < sheets.length ? choices.sheet : 0;
+	const plan: Plan = { unit, sheets, sheet, strokes, walls: [], parapets: [], rooms: [], warnings };
 	if (sheets.length === 0) {
-		return { unit, sheets, sheet, strokes, walls: [], warnings: [...warnings, 'There are no lines in this drawing.'] };
+		warnings.push('There are no lines in this drawing.');
+		return plan;
 	}
 	if (choices.sheet === undefined) warnings.push(...sheetWarnings(sheets));
 
-	const { bounds } = sheets[sheet];
+	const onSheet = (p: Point) => inside(p, sheets[sheet].bounds);
 	const objects = findObjects({ ...drawing, strokes });
-	const isBuilding = (p: Point, symbol: number | null) => inside(p, bounds) && !(symbol !== null && objects[symbol]);
+	const isObject = (symbol: number | null) => symbol !== null && objects[symbol];
 
-	const segments: Segment[] = [];
+	const lines: Segment[] = [];
+	const building: Segment[] = [];
 	for (const { type, points, layer, symbol } of strokes) {
-		if (type !== 'LINE' && type !== 'LWPOLYLINE') continue;
-		if (!isBuilding(points[0], symbol)) continue;
-		for (let i = 1; i < points.length; i++) segments.push({ from: points[i - 1], to: points[i], layer });
+		if ((type !== 'LINE' && type !== 'LWPOLYLINE') || !onSheet(points[0])) continue;
+		for (let i = 1; i < points.length; i++) {
+			const segment = { from: points[i - 1], to: points[i], layer };
+			lines.push(segment);
+			if (!isObject(symbol)) building.push(segment);
+		}
 	}
 	const fills = drawing.fills
-		.filter(({ loops, symbol }) => isBuilding(toCm(loops[0][0]), symbol))
+		.filter(({ loops, symbol }) => onSheet(toCm(loops[0][0])) && !isObject(symbol))
 		.map(({ loops }) => fillArea(loops.map((loop) => loop.map(toCm))));
+	const labels = findRoomLabels(drawing.labels).map((label) => ({ ...label, at: toCm(label.at) })).filter(({ at }) => onSheet(at));
 
-	const walls = findWalls(segments, fills);
-	if (walls.length === 0) warnings.push('We could not find any walls here. Is this a floor plan?');
-	const unsure = walls.filter((wall) => !wall.sure).length;
-	if (unsure > 0) {
-		warnings.push(`${unsure} of the ${walls.length} walls are a guess. They are orange on the plan, so please check them.`);
+	const pieces = findWalls(building, fills);
+	if (pieces.length === 0) {
+		warnings.push('We could not find any walls here. Is this a floor plan?');
+		return plan;
 	}
-	return { unit, sheets, sheet, strokes, walls, warnings };
+	const swingsHere = swings
+		.map(({ hinge, radius, ends }) => ({ hinge: toCm(hinge), radius: radius * unit.cm, ends: [toCm(ends[0]), toCm(ends[1])] as [Point, Point] }))
+		.filter(({ hinge }) => onSheet(hinge));
+	const allWalls = findOpenings(pieces, { lines, swings: swingsHere, fills });
+
+	const spaces = findRooms(allWalls, labels);
+	const home = chooseHome(spaces, findPassages(allWalls, spaces), labels);
+	const { balconies, parapets } = findBalconies(allWalls, home.rooms, building, labels);
+	const rooms = [...home.rooms, ...balconies];
+	warnings.push(...checkOpenings(allWalls, rooms));
+	if (!home.sure) {
+		warnings.push('We found no room names, so we kept every closed space. Some may not belong to the apartment.');
+	}
+
+	const walls = allWalls.map((wall) => ({ ...wall, home: isHomeWall(wall, rooms) }));
+	warnings.push(...doubts(walls, rooms, labels));
+	return { ...plan, walls, parapets, rooms };
+}
+
+/** What a person should check, because we could not settle it. */
+function doubts(walls: Wall[], rooms: Room[], labels: RoomLabel[]): string[] {
+	const warnings: string[] = [];
+	const own = walls.filter((wall) => wall.home);
+	const unsure = own.filter((wall) => !wall.sure).length;
+	if (unsure > 0) warnings.push(`${unsure} wall(s) are a guess. They are orange on the plan.`);
+	const passages = own.flatMap((wall) => wall.openings).filter(({ kind }) => kind === 'passage').length;
+	if (passages > 0) warnings.push(`${passages} gap(s) in the walls have no door or window drawn in them. We left them open.`);
+	const lost = labels.filter(({ place, at }) => place === 'home' && !rooms.some((room) => isInside(room, at)));
+	if (lost.length > 0) {
+		warnings.push(`We found the name but not the closed walls of: ${lost.map(({ name }) => name).join(', ')}.`);
+	}
+	const leadingOut = findPassages(own, rooms).filter(({ opening, sides }) =>
+		opening.kind === 'door' && sides.includes(null) && sides.some((i) => i !== null && rooms[i].home)).length;
+	if (leadingOut > 0) {
+		warnings.push(`${leadingOut} door(s) lead out of the plan. If one of them opens to a balcony, we did not find its edge.`);
+	}
+	return warnings;
 }
 
 function sheetWarnings(sheets: Sheet[]): string[] {

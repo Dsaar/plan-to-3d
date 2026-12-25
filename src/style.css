@@ -74,19 +74,39 @@ select {
 	margin: 20px 0;
 }
 
+.legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 14px;
+	font-size: 13px;
+}
+
+.legend i {
+	display: inline-block;
+	width: 10px;
+	height: 10px;
+	border-radius: 2px;
+}
+
+.list span {
+	flex: none;
+}
+
 .check {
 	display: flex;
 	align-items: center;
 }
 
-.layers {
+.list {
 	list-style: none;
 	padding: 0 !important;
 }
 
-.layers button {
+.list button {
 	display: flex;
 	justify-content: space-between;
+	gap: 12px;
+	text-align: start;
 	width: 100%;
 	padding: 4px 8px;
 	border: 0;
@@ -97,11 +117,11 @@ select {
 	cursor: pointer;
 }
 
-.layers button:hover {
+.list button:hover {
 	background: #eef2f6;
 }
 
-.layers button[aria-pressed='true'] {
+.list button[aria-pressed='true'] {
 	background: #1d4ed8;
 	color: #fff;
 }

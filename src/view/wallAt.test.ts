@@ -3,7 +3,7 @@ import type { Wall } from '../plan/walls';
 import { wallAt } from './wallAt';
 
 const wall = (x1: number, y1: number, x2: number, y2: number): Wall =>
-	({ from: { x: x1, y: y1 }, to: { x: x2, y: y2 }, thickness: 20, sure: true });
+	({ from: { x: x1, y: y1 }, to: { x: x2, y: y2 }, thickness: 20, sure: true, openings: [], home: true });
 
 const walls = [wall(0, 0, 300, 0), wall(300, 0, 300, 100)];
 

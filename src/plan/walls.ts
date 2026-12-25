@@ -2,6 +2,7 @@ import type { Point } from '../dwg/transform';
 import { holds, MAX_LINING, toBoxes, TOUCH, type Box } from './boxes';
 import { fromFrame, groupByDirection, toFrame, type Direction, type Face, type Segment } from './faces';
 import { isWallFill, withoutPipes, type FillArea } from './fills';
+import type { Opening } from './openings';
 import { findStrips, isClosedAt, isCrossed, type Strip } from './strips';
 
 /*
@@ -19,10 +20,55 @@ export interface Wall {
 	thickness: number;
 	/** False = probably a wall, but the evidence is weak. */
 	sure: boolean;
+	openings: Opening[];
+	/** It borders a room or a balcony of the apartment. */
+	home: boolean;
 }
 
 export function lengthOf({ from, to }: Wall): number {
 	return Math.hypot(to.x - from.x, to.y - from.y);
+}
+
+/** A point as the wall sees it: how far along its centre line, and how far to the side. */
+export function local(wall: Wall, p: Point): { along: number; across: number } {
+	const length = lengthOf(wall);
+	const [ux, uy] = [(wall.to.x - wall.from.x) / length, (wall.to.y - wall.from.y) / length];
+	const [dx, dy] = [p.x - wall.from.x, p.y - wall.from.y];
+	return { along: dx * ux + dy * uy, across: dy * ux - dx * uy };
+}
+
+/** The opposite of `local`: the point this far along the wall and to the side. */
+export function pointOn(wall: Wall, along: number, across = 0): Point {
+	const length = lengthOf(wall);
+	const [ux, uy] = [(wall.to.x - wall.from.x) / length, (wall.to.y - wall.from.y) / length];
+	return { x: wall.from.x + along * ux - across * uy, y: wall.from.y + along * uy + across * ux };
+}
+
+export function isParallel(a: Wall, b: Wall): boolean {
+	return Math.abs(sineBetween(a, b)) < 0.01;
+}
+
+/** Where the centre line of `other` crosses ours. Null = they run nearly the same way. */
+export function crossingAt(wall: Wall, other: Wall): { along: number; missedBy: number; half: number } | null {
+	const sine = Math.abs(sineBetween(wall, other));
+	if (sine < 0.3) return null;
+	const a = local(wall, other.from);
+	const b = local(wall, other.to);
+	const part = a.across / (a.across - b.across);
+	const onOther = part * lengthOf(other);
+	return {
+		along: a.along + part * (b.along - a.along),
+		// How far the other wall stops short of our line.
+		missedBy: Math.max(0, -onOther, onOther - lengthOf(other)),
+		// Half its thickness, measured along our line.
+		half: other.thickness / 2 / sine,
+	};
+}
+
+function sineBetween(a: Wall, b: Wall): number {
+	const [ax, ay] = [a.to.x - a.from.x, a.to.y - a.from.y];
+	const [bx, by] = [b.to.x - b.from.x, b.to.y - b.from.y];
+	return (ax * by - ay * bx) / (lengthOf(a) * lengthOf(b));
 }
 
 /** The four corners of the wall as seen from above. */
@@ -95,18 +141,25 @@ export function findWalls(segments: Segment[], fills: FillArea[]): Wall[] {
 
 	const found = toBoxes(walls, angles);
 	const strays = findStrays(everything.filter(isBare), found, angles, segments);
-	return toBoxes([...walls, ...strays], angles)
-		.map((box) => ({ ...box, sure: box.sure && !strays.some((strip) => isPartOf(strip, box)) }))
-		.map((box) => {
-			const middle = (box.low + box.high) / 2;
-			const angle = angles[box.direction];
-			return {
-				from: fromFrame(box.start, middle, angle),
-				to: fromFrame(box.end, middle, angle),
-				thickness: box.high - box.low,
-				sure: box.sure,
-			};
-		});
+	const boxes = toBoxes([...walls, ...strays], angles)
+		.map((box) => ({ ...box, sure: box.sure && !strays.some((strip) => isPartOf(strip, box)) }));
+	return toWalls(boxes, angles);
+}
+
+/** From positions along and across a direction back to points on the plan. */
+export function toWalls(boxes: Box[], angles: number[]): Wall[] {
+	return boxes.map(({ direction, low, high, start, end, sure }) => {
+		const middle = (low + high) / 2;
+		const angle = angles[direction];
+		return {
+			from: fromFrame(start, middle, angle),
+			to: fromFrame(end, middle, angle),
+			thickness: high - low,
+			sure,
+			openings: [],
+			home: false,
+		};
+	});
 }
 
 /**

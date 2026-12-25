@@ -13,7 +13,7 @@ export interface Box {
 }
 
 /** A bare strip beside a hatched wall is its lining, up to this thickness. Wider is a shaft or a cupboard. */
-export const MAX_LINING = 13;
+export const MAX_LINING = 16;
 /** Things this close to each other are touching. */
 export const TOUCH = 4;
 /** Two outlines of the same wall can differ this much along its length (a column, a finish). */

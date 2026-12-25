@@ -3,46 +3,46 @@ import type { Stroke } from '../dwg/flatten';
 import type { Point } from '../dwg/transform';
 import type { Plan } from '../plan/recognise';
 import { boundsOf } from '../plan/sheets';
-import { cornersOf, type Wall } from '../plan/walls';
-import { fit, mainBounds, pan, toDrawing, zoomAt, type View } from './view';
-import { wallAt } from './wallAt';
+import { cornersOf } from '../plan/walls';
+import { planLayers, roomTexts, strokesPath } from './draw';
+import { pickAt, type Selection } from './pick';
+import { fit, mainBounds, pan, toDrawing, toScreen, zoomAt, type View } from './view';
 
 interface Props {
 	plan: Plan;
 	highlightedLayer: string | null;
 	showLines: boolean;
-	selectedWall: number | null;
-	onSelectWall: (index: number | null) => void;
+	selection: Selection | null;
+	onSelect: (selection: Selection | null) => void;
 }
 
 /** A press that moves less than this many pixels is a click, not a drag. */
 const CLICK_SLOP = 5;
 
 /** Draws the plan on a canvas. Drag to pan, scroll or pinch to zoom, click to select. */
-export function PlanView({ plan, highlightedLayer, showLines, selectedWall, onSelectWall }: Props) {
-	const { strokes, walls } = plan;
+export function PlanView({ plan, highlightedLayer, showLines, selection, onSelect }: Props) {
+	const { strokes } = plan;
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	// The camera lives in a ref, not in state: it changes on every mouse move
 	// and only the canvas needs to know, so React should not re-render.
 	const viewRef = useRef<View | null>(null);
 	const redrawRef = useRef(() => { });
 
+	// Start with the apartment in view, or with everything if we found no apartment.
 	const bounds = useMemo(() => {
-		if (walls.length > 0) return boundsOf(walls.flatMap(cornersOf));
-		return mainBounds(strokes.flatMap((s) => s.points));
-	}, [strokes, walls]);
+		const own = [...plan.walls.filter((wall) => wall.home), ...plan.parapets];
+		if (own.length > 0) return boundsOf(own.flatMap(cornersOf));
+		return mainBounds(plan.strokes.flatMap((s) => s.points));
+	}, [plan]);
 	const paths = useMemo(() => {
 		const isOn = (stroke: Stroke) => stroke.layer === highlightedLayer;
 		return {
-			base: toPath(strokes.filter((stroke) => !isOn(stroke))),
-			highlight: toPath(strokes.filter(isOn)),
+			base: strokesPath(strokes.filter((stroke) => !isOn(stroke))),
+			highlight: strokesPath(strokes.filter(isOn)),
 		};
 	}, [strokes, highlightedLayer]);
-	const wallPaths = useMemo(() => ({
-		sure: toWallPath(walls.filter((wall) => wall.sure)),
-		unsure: toWallPath(walls.filter((wall) => !wall.sure)),
-		selected: toWallPath(selectedWall === null ? [] : [walls[selectedWall]]),
-	}), [walls, selectedWall]);
+	const layers = useMemo(() => planLayers(plan, selection), [plan, selection]);
+	const texts = useMemo(() => roomTexts(plan), [plan]);
 
 	// A new drawing starts fitted to the screen.
 	useEffect(() => {
@@ -67,20 +67,37 @@ export function PlanView({ plan, highlightedLayer, showLines, selectedWall, onSe
 				0, -view.scale * ratio,
 				view.offsetX * ratio, view.offsetY * ratio,
 			);
-			context.fillStyle = '#475569';
-			context.fill(wallPaths.sure);
-			context.fillStyle = '#f59e0b';
-			context.fill(wallPaths.unsure);
-			context.fillStyle = '#2563eb';
-			context.fill(wallPaths.selected);
-			if (!showLines) return;
-			// Dividing by the scale keeps lines equally thin at every zoom level.
-			context.lineWidth = 0.8 / view.scale;
-			context.strokeStyle = highlightedLayer === null ? '#94a3b8' : '#cbd5e1';
-			context.stroke(paths.base);
-			context.lineWidth = 1.8 / view.scale;
-			context.strokeStyle = '#1d4ed8';
-			context.stroke(paths.highlight);
+			for (const { path, colour, rule = 'nonzero' } of layers) {
+				context.fillStyle = colour;
+				context.fill(path, rule);
+			}
+			if (showLines) {
+				// Dividing by the scale keeps lines equally thin at every zoom level.
+				context.lineWidth = 0.6 / view.scale;
+				context.strokeStyle = highlightedLayer === null ? '#64748b66' : '#94a3b844';
+				context.stroke(paths.base);
+				context.lineWidth = 1.8 / view.scale;
+				context.strokeStyle = '#1d4ed8';
+				context.stroke(paths.highlight);
+			}
+
+			// Text is drawn in screen pixels, so it stays readable and is not mirrored.
+			context.setTransform(ratio, 0, 0, ratio, 0, 0);
+			context.textAlign = 'center';
+			context.lineJoin = 'round';
+			for (const { at, lines, width: room } of texts) {
+				const p = toScreen(view, at);
+				lines.forEach((line, i) => {
+					context.font = `${i === 0 ? 600 : 400} 13px system-ui, sans-serif`;
+					if (context.measureText(line).width > room * view.scale) return;
+					const y = p.y + i * 17 - 2;
+					context.lineWidth = 4;
+					context.strokeStyle = '#ffffffd9';
+					context.strokeText(line, p.x, y);
+					context.fillStyle = '#0f172a';
+					context.fillText(line, p.x, y);
+				});
+			}
 		}
 
 		// Many moves can arrive between two screen refreshes. Draw once for all.
@@ -96,7 +113,7 @@ export function PlanView({ plan, highlightedLayer, showLines, selectedWall, onSe
 			resize.disconnect();
 			cancelAnimationFrame(frame);
 		};
-	}, [bounds, paths, wallPaths, showLines, highlightedLayer]);
+	}, [bounds, paths, layers, texts, showLines, highlightedLayer]);
 
 	useEffect(() => {
 		const canvas = canvasRef.current!;
@@ -144,7 +161,7 @@ export function PlanView({ plan, highlightedLayer, showLines, selectedWall, onSe
 			const view = viewRef.current;
 			if (press && view && event.type === 'pointerup') {
 				// Allow a few pixels of slack, so thin walls are easy to hit.
-				onSelectWall(wallAt(walls, toDrawing(view, press), 4 / view.scale));
+				onSelect(pickAt(plan, toDrawing(view, press), 4 / view.scale));
 			}
 			press = null;
 		};
@@ -162,7 +179,7 @@ export function PlanView({ plan, highlightedLayer, showLines, selectedWall, onSe
 			canvas.removeEventListener('pointerup', onUp);
 			canvas.removeEventListener('pointercancel', onUp);
 		};
-	}, [walls, onSelectWall]);
+	}, [plan, onSelect]);
 
 	function showAll() {
 		viewRef.current = null;
@@ -175,23 +192,4 @@ export function PlanView({ plan, highlightedLayer, showLines, selectedWall, onSe
 			<button type="button" onClick={showAll}>Show all</button>
 		</div>
 	);
-}
-
-function toWallPath(walls: Wall[]): Path2D {
-	const path = new Path2D();
-	for (const wall of walls) {
-		cornersOf(wall).forEach(({ x, y }, i) => (i === 0 ? path.moveTo(x, y) : path.lineTo(x, y)));
-		path.closePath();
-	}
-	return path;
-}
-
-/** One path for many strokes is much faster than drawing them one by one. */
-function toPath(strokes: Stroke[]): Path2D {
-	const path = new Path2D();
-	for (const { points } of strokes) {
-		path.moveTo(points[0].x, points[0].y);
-		for (let i = 1; i < points.length; i++) path.lineTo(points[i].x, points[i].y);
-	}
-	return path;
 }

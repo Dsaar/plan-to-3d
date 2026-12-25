@@ -4,6 +4,8 @@ import type { Stroke } from './dwg/flatten';
 import type { Choices, Plan } from './plan/recognise';
 import { UNITS } from './plan/units';
 import { lengthOf } from './plan/walls';
+import { COLOURS } from './view/draw';
+import type { Selection } from './view/pick';
 import { PlanView } from './view/PlanView';
 
 function readInWorker(request: WorkerRequest): Promise<WorkerReply> {
@@ -26,7 +28,7 @@ export function App() {
   const [reply, setReply] = useState<WorkerReply | null>(null);
   const [busy, setBusy] = useState(false);
   const [layer, setLayer] = useState<string | null>(null);
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selection, setSelection] = useState<Selection | null>(null);
   const [showLines, setShowLines] = useState(true);
 
   async function read(nextFile: File, nextChoices: Choices) {
@@ -34,7 +36,7 @@ export function App() {
     setChoices(nextChoices);
     setBusy(true);
     setLayer(null);
-    setSelected(null);
+    setSelection(null);
     setReply(await readInWorker({ file: await nextFile.arrayBuffer(), choices: nextChoices }));
     setBusy(false);
   }
@@ -58,7 +60,8 @@ export function App() {
         {!busy && reply && !reply.ok && <p role="alert">Could not read this file: {reply.error}</p>}
         {result && file && (
           <>
-            <Walls plan={result.plan} selected={selected} />
+            <Selected plan={result.plan} selection={selection} />
+            <Rooms plan={result.plan} selection={selection} onSelect={setSelection} />
             <Warnings plan={result.plan} report={result.report} />
             <Corrections plan={result.plan} onChange={(change) => read(file, { ...choices, ...change })} />
             <label className="check">
@@ -78,27 +81,81 @@ export function App() {
           plan={result.plan}
           highlightedLayer={layer}
           showLines={showLines}
-          selectedWall={selected}
-          onSelectWall={setSelected}
+          selection={selection}
+          onSelect={setSelection}
         />
       )}
     </div>
   );
 }
 
-function Walls({ plan, selected }: { plan: Plan; selected: number | null }) {
-  const wall = selected === null ? null : plan.walls[selected];
+/** The exact measurements of whatever is selected. */
+function Selected({ plan, selection }: { plan: Plan; selection: Selection | null }) {
+  return (
+    <section aria-live="polite">
+      <h2>Selected</h2>
+      <p>{selection ? describe(plan, selection) : 'Click a wall, a door, a window or a room to measure it.'}</p>
+      <p className="legend">
+        <Key colour={COLOURS.door}>Door</Key>
+        <Key colour={COLOURS.window}>Window</Key>
+        <Key colour={COLOURS.passage}>Open gap</Key>
+        <Key colour={COLOURS.parapet}>Parapet</Key>
+      </p>
+    </section>
+  );
+}
+
+function Key({ colour, children }: { colour: string; children: string }) {
+  return <span><i style={{ background: colour }} /> {children}</span>;
+}
+
+function describe({ walls, rooms }: Plan, selection: Selection): string {
+  if (selection.kind === 'room') {
+    const { name, area, kind, home } = rooms[selection.room];
+    const title = name ?? (kind === 'balcony' ? 'Balcony' : 'Room without a name');
+    // The invisible marks around the title keep Hebrew from reordering the number.
+    return `\u2068${title}\u2069: ${area.toFixed(2)} m².${home ? '' : ' Not part of the apartment.'}`;
+  }
+  const wall = walls[selection.wall];
+  if (selection.kind === 'opening') {
+    const { kind, width, sure } = wall.openings[selection.opening];
+    const title = { door: 'Door', window: 'Window', passage: 'Open gap' }[kind];
+    return `${title}: ${width.toFixed(0)} cm wide, in a wall ${wall.thickness.toFixed(0)} cm thick.${sure ? '' : ' We are not sure about its type.'}`;
+  }
+  const inside = wall.openings.length > 0 ? `, with ${wall.openings.length} opening(s)` : '';
+  return `Wall: ${metres(lengthOf(wall), 2)} m long along its centre line, ${wall.thickness.toFixed(0)} cm thick${inside}.`
+    + (wall.sure ? '' : ' We are not sure this is a wall.');
+}
+
+interface RoomsProps {
+  plan: Plan;
+  selection: Selection | null;
+  onSelect: (selection: Selection) => void;
+}
+
+function Rooms({ plan, selection, onSelect }: RoomsProps) {
+  const own = plan.rooms.map((room, index) => ({ room, index })).filter(({ room }) => room.home);
+  const total = own.filter(({ room }) => room.kind === 'room').reduce((sum, { room }) => sum + room.area, 0);
+  if (own.length === 0) return null;
   return (
     <section>
-      <h2>Walls</h2>
-      {wall ? (
-        <p>
-          Selected: {(lengthOf(wall) / 100).toFixed(2)} m long, {wall.thickness.toFixed(0)} cm thick.
-          {!wall.sure && ' We are not sure this is a wall.'}
-        </p>
-      ) : (
-        <p>{plan.walls.length} pieces of wall found. Click one to measure it.</p>
-      )}
+      <h2>Rooms</h2>
+      <ul className="list">
+        {own.map(({ room, index }) => (
+          <li key={index}>
+            <button
+              type="button"
+              aria-pressed={selection?.kind === 'room' && selection.room === index}
+              onClick={() => onSelect({ kind: 'room', room: index })}
+            >
+              <bdi>{room.name ?? (room.kind === 'balcony' ? 'Balcony' : 'Room')}</bdi> <span>{room.area.toFixed(2)} m²</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <p>
+        Rooms together: {total.toFixed(2)} m², without balconies. Areas are measured to the inner faces of the walls.
+      </p>
     </section>
   );
 }
@@ -148,8 +205,8 @@ function Corrections({ plan, onChange }: { plan: Plan; onChange: (change: Choice
   );
 }
 
-function metres(cm: number): string {
-  return (cm / 100).toFixed(0);
+function metres(cm: number, decimals = 0): string {
+  return (cm / 100).toFixed(decimals);
 }
 
 interface LayersProps {
@@ -169,7 +226,7 @@ function Layers({ strokes, selected, onSelect }: LayersProps) {
     <details>
       <summary>Layers in the file ({layers.length})</summary>
       <p>Click a layer to highlight it.</p>
-      <ul className="layers">
+      <ul className="list">
         {layers.map(([name, count]) => (
           <li key={name}>
             <button
