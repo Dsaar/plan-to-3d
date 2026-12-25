@@ -24,6 +24,8 @@ label {
 }
 
 input[type='file'] {
+	min-width: 0;
+	width: 100%;
 	max-width: 100%;
 	font: inherit;
 }
@@ -52,6 +54,29 @@ aside p {
 
 [role='alert'] {
 	color: #b42318;
+}
+
+summary {
+	margin-top: 20px;
+	font-weight: 700;
+	cursor: pointer;
+}
+
+select {
+	font: inherit;
+	padding: 4px;
+	max-width: 100%;
+}
+
+.corrections {
+	display: grid;
+	gap: 10px;
+	margin: 20px 0;
+}
+
+.check {
+	display: flex;
+	align-items: center;
 }
 
 .layers {

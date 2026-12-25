@@ -1,22 +1,36 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { Stroke } from '../dwg/flatten';
 import type { Point } from '../dwg/transform';
-import { fit, mainBounds, pan, zoomAt, type View } from './view';
+import type { Plan } from '../plan/recognise';
+import { boundsOf } from '../plan/sheets';
+import { cornersOf, type Wall } from '../plan/walls';
+import { fit, mainBounds, pan, toDrawing, zoomAt, type View } from './view';
+import { wallAt } from './wallAt';
 
 interface Props {
-	strokes: Stroke[];
+	plan: Plan;
 	highlightedLayer: string | null;
+	showLines: boolean;
+	selectedWall: number | null;
+	onSelectWall: (index: number | null) => void;
 }
 
-/** Draws the strokes on a canvas. Drag to pan, scroll or pinch to zoom. */
-export function PlanView({ strokes, highlightedLayer }: Props) {
+/** A press that moves less than this many pixels is a click, not a drag. */
+const CLICK_SLOP = 5;
+
+/** Draws the plan on a canvas. Drag to pan, scroll or pinch to zoom, click to select. */
+export function PlanView({ plan, highlightedLayer, showLines, selectedWall, onSelectWall }: Props) {
+	const { strokes, walls } = plan;
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	// The camera lives in a ref, not in state: it changes on every mouse move
 	// and only the canvas needs to know, so React should not re-render.
 	const viewRef = useRef<View | null>(null);
 	const redrawRef = useRef(() => { });
 
-	const bounds = useMemo(() => mainBounds(strokes.flatMap((s) => s.points)), [strokes]);
+	const bounds = useMemo(() => {
+		if (walls.length > 0) return boundsOf(walls.flatMap(cornersOf));
+		return mainBounds(strokes.flatMap((s) => s.points));
+	}, [strokes, walls]);
 	const paths = useMemo(() => {
 		const isOn = (stroke: Stroke) => stroke.layer === highlightedLayer;
 		return {
@@ -24,6 +38,11 @@ export function PlanView({ strokes, highlightedLayer }: Props) {
 			highlight: toPath(strokes.filter(isOn)),
 		};
 	}, [strokes, highlightedLayer]);
+	const wallPaths = useMemo(() => ({
+		sure: toWallPath(walls.filter((wall) => wall.sure)),
+		unsure: toWallPath(walls.filter((wall) => !wall.sure)),
+		selected: toWallPath(selectedWall === null ? [] : [walls[selectedWall]]),
+	}), [walls, selectedWall]);
 
 	// A new drawing starts fitted to the screen.
 	useEffect(() => {
@@ -48,9 +67,16 @@ export function PlanView({ strokes, highlightedLayer }: Props) {
 				0, -view.scale * ratio,
 				view.offsetX * ratio, view.offsetY * ratio,
 			);
+			context.fillStyle = '#475569';
+			context.fill(wallPaths.sure);
+			context.fillStyle = '#f59e0b';
+			context.fill(wallPaths.unsure);
+			context.fillStyle = '#2563eb';
+			context.fill(wallPaths.selected);
+			if (!showLines) return;
 			// Dividing by the scale keeps lines equally thin at every zoom level.
 			context.lineWidth = 0.8 / view.scale;
-			context.strokeStyle = highlightedLayer === null ? '#334155' : '#cbd5e1';
+			context.strokeStyle = highlightedLayer === null ? '#94a3b8' : '#cbd5e1';
 			context.stroke(paths.base);
 			context.lineWidth = 1.8 / view.scale;
 			context.strokeStyle = '#1d4ed8';
@@ -70,11 +96,13 @@ export function PlanView({ strokes, highlightedLayer }: Props) {
 			resize.disconnect();
 			cancelAnimationFrame(frame);
 		};
-	}, [bounds, paths, highlightedLayer]);
+	}, [bounds, paths, wallPaths, showLines, highlightedLayer]);
 
 	useEffect(() => {
 		const canvas = canvasRef.current!;
 		const pointers = new Map<number, Point>();
+		/** Where the press began, for as long as it can still be a click. */
+		let press: Point | null = null;
 		const position = (event: MouseEvent): Point => {
 			const box = canvas.getBoundingClientRect();
 			return { x: event.clientX - box.left, y: event.clientY - box.top };
@@ -93,11 +121,14 @@ export function PlanView({ strokes, highlightedLayer }: Props) {
 		const onDown = (event: PointerEvent) => {
 			canvas.setPointerCapture(event.pointerId);
 			pointers.set(event.pointerId, position(event));
+			press = pointers.size === 1 ? position(event) : null;
 		};
 		const onMove = (event: PointerEvent) => {
 			const before = pointers.get(event.pointerId);
 			if (!before) return;
 			const after = position(event);
+			if (press && Math.hypot(after.x - press.x, after.y - press.y) < CLICK_SLOP) return;
+			press = null;
 			pointers.set(event.pointerId, after);
 			const other = [...pointers].find(([id]) => id !== event.pointerId)?.[1];
 			if (!other) {
@@ -108,7 +139,15 @@ export function PlanView({ strokes, highlightedLayer }: Props) {
 			const distance = (p: Point) => Math.max(1, Math.hypot(p.x - other.x, p.y - other.y));
 			change((view) => zoomAt(view, other, distance(after) / distance(before)));
 		};
-		const onUp = (event: PointerEvent) => pointers.delete(event.pointerId);
+		const onUp = (event: PointerEvent) => {
+			pointers.delete(event.pointerId);
+			const view = viewRef.current;
+			if (press && view && event.type === 'pointerup') {
+				// Allow a few pixels of slack, so thin walls are easy to hit.
+				onSelectWall(wallAt(walls, toDrawing(view, press), 4 / view.scale));
+			}
+			press = null;
+		};
 
 		// React's onWheel cannot call preventDefault, so listen on the canvas itself.
 		canvas.addEventListener('wheel', onWheel, { passive: false });
@@ -123,7 +162,7 @@ export function PlanView({ strokes, highlightedLayer }: Props) {
 			canvas.removeEventListener('pointerup', onUp);
 			canvas.removeEventListener('pointercancel', onUp);
 		};
-	}, []);
+	}, [walls, onSelectWall]);
 
 	function showAll() {
 		viewRef.current = null;
@@ -136,6 +175,15 @@ export function PlanView({ strokes, highlightedLayer }: Props) {
 			<button type="button" onClick={showAll}>Show all</button>
 		</div>
 	);
+}
+
+function toWallPath(walls: Wall[]): Path2D {
+	const path = new Path2D();
+	for (const wall of walls) {
+		cornersOf(wall).forEach(({ x, y }, i) => (i === 0 ? path.moveTo(x, y) : path.lineTo(x, y)));
+		path.closePath();
+	}
+	return path;
 }
 
 /** One path for many strokes is much faster than drawing them one by one. */

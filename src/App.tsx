@@ -1,9 +1,12 @@
 import { useMemo, useState, type ChangeEvent } from 'react';
-import type { Drawing } from './dwg/readDwg';
-import type { WorkerReply } from './dwg/worker';
+import type { ReadReport, WorkerReply, WorkerRequest } from './dwg/worker';
+import type { Stroke } from './dwg/flatten';
+import type { Choices, Plan } from './plan/recognise';
+import { UNITS } from './plan/units';
+import { lengthOf } from './plan/walls';
 import { PlanView } from './view/PlanView';
 
-function readInWorker(buffer: ArrayBuffer): Promise<WorkerReply> {
+function readInWorker(request: WorkerRequest): Promise<WorkerReply> {
   return new Promise((resolve) => {
     const worker = new Worker(new URL('./dwg/worker.ts', import.meta.url), { type: 'module' });
     const finish = (reply: WorkerReply) => {
@@ -13,25 +16,35 @@ function readInWorker(buffer: ArrayBuffer): Promise<WorkerReply> {
     worker.onmessage = (event) => finish(event.data);
     worker.onerror = (event) => finish({ ok: false, error: event.message || 'The reader crashed.' });
     // The second argument transfers the buffer instead of copying it.
-    worker.postMessage(buffer, [buffer]);
+    worker.postMessage(request, [request.file]);
   });
 }
 
 export function App() {
+  const [file, setFile] = useState<File | null>(null);
+  const [choices, setChoices] = useState<Choices>({});
   const [reply, setReply] = useState<WorkerReply | null>(null);
   const [busy, setBusy] = useState(false);
   const [layer, setLayer] = useState<string | null>(null);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [showLines, setShowLines] = useState(true);
 
-  async function onFile(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
+  async function read(nextFile: File, nextChoices: Choices) {
+    setFile(nextFile);
+    setChoices(nextChoices);
     setBusy(true);
     setLayer(null);
-    setReply(await readInWorker(await file.arrayBuffer()));
+    setSelected(null);
+    setReply(await readInWorker({ file: await nextFile.arrayBuffer(), choices: nextChoices }));
     setBusy(false);
   }
 
-  const drawing = !busy && reply?.ok ? reply.drawing : null;
+  function onFile(event: ChangeEvent<HTMLInputElement>) {
+    const next = event.target.files?.[0];
+    if (next) void read(next, {});
+  }
+
+  const result = !busy && reply?.ok ? reply : null;
 
   return (
     <div className="app">
@@ -43,56 +56,118 @@ export function App() {
         </label>
         {busy && <p>Reading the drawing…</p>}
         {!busy && reply && !reply.ok && <p role="alert">Could not read this file: {reply.error}</p>}
-        {drawing && reply?.ok && (
+        {result && file && (
           <>
+            <Walls plan={result.plan} selected={selected} />
+            <Warnings plan={result.plan} report={result.report} />
+            <Corrections plan={result.plan} onChange={(change) => read(file, { ...choices, ...change })} />
+            <label className="check">
+              <input type="checkbox" checked={showLines} onChange={(event) => setShowLines(event.target.checked)} />
+              Show the original drawing
+            </label>
+            <Layers strokes={result.plan.strokes} selected={layer} onSelect={setLayer} />
             <p>
-              {drawing.entityCount.toLocaleString()} entities became{' '}
-              {drawing.strokes.length.toLocaleString()} lines and curves in {reply.ms} ms.
+              {result.report.entityCount.toLocaleString()} entities, {result.plan.strokes.length.toLocaleString()} lines
+              and curves, read in {result.ms} ms.
             </p>
-            <Warnings drawing={drawing} />
-            <Layers drawing={drawing} selected={layer} onSelect={setLayer} />
           </>
         )}
       </aside>
-      {drawing && <PlanView strokes={drawing.strokes} highlightedLayer={layer} />}
+      {result && (
+        <PlanView
+          plan={result.plan}
+          highlightedLayer={layer}
+          showLines={showLines}
+          selectedWall={selected}
+          onSelectWall={setSelected}
+        />
+      )}
     </div>
   );
 }
 
-function Warnings({ drawing }: { drawing: Drawing }) {
-  const notDrawn = Object.entries(drawing.notDrawn).sort((a, b) => b[1] - a[1]);
+function Walls({ plan, selected }: { plan: Plan; selected: number | null }) {
+  const wall = selected === null ? null : plan.walls[selected];
+  return (
+    <section>
+      <h2>Walls</h2>
+      {wall ? (
+        <p>
+          Selected: {(lengthOf(wall) / 100).toFixed(2)} m long, {wall.thickness.toFixed(0)} cm thick.
+          {!wall.sure && ' We are not sure this is a wall.'}
+        </p>
+      ) : (
+        <p>{plan.walls.length} pieces of wall found. Click one to measure it.</p>
+      )}
+    </section>
+  );
+}
+
+function Warnings({ plan, report }: { plan: Plan; report: ReadReport }) {
+  const notDrawn = Object.entries(report.notDrawn).sort((a, b) => b[1] - a[1]);
   return (
     <section>
       <h2>Warnings</h2>
       <ul>
-        {drawing.unitsCode === 0 && <li>The file does not state its drawing unit.</li>}
-        {drawing.hidden > 0 && (
-          <li>{drawing.hidden.toLocaleString()} entities are on hidden layers and were left out.</li>
+        {plan.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+        {report.hidden > 0 && (
+          <li>{report.hidden.toLocaleString()} entities are on hidden layers and were left out.</li>
         )}
         {notDrawn.length > 0 && (
-          <li>Not drawn yet: {notDrawn.map(([type, count]) => `${count} ${type}`).join(', ')}.</li>
+          <li>Not used yet: {notDrawn.map(([type, count]) => `${count} ${type}`).join(', ')}.</li>
         )}
       </ul>
     </section>
   );
 }
 
+/** The two decisions that everything else depends on, so the user can overrule them. */
+function Corrections({ plan, onChange }: { plan: Plan; onChange: (change: Choices) => void }) {
+  return (
+    <section className="corrections">
+      <label>
+        Drawing unit
+        <select value={plan.unit.code} onChange={(event) => onChange({ unitCode: Number(event.target.value), sheet: undefined })}>
+          {UNITS.map(({ code, name }) => <option key={code} value={code}>{name}</option>)}
+        </select>
+      </label>
+      {plan.sheets.length > 1 && (
+        <label>
+          Drawing to use
+          <select value={plan.sheet} onChange={(event) => onChange({ sheet: Number(event.target.value) })}>
+            {plan.sheets.map(({ bounds, doors, crossedOut }, i) => (
+              <option key={i} value={i}>
+                {i + 1}: {metres(bounds.maxX - bounds.minX)} × {metres(bounds.maxY - bounds.minY)} m, {doors} doors
+                {crossedOut ? ', crossed out' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </section>
+  );
+}
+
+function metres(cm: number): string {
+  return (cm / 100).toFixed(0);
+}
+
 interface LayersProps {
-  drawing: Drawing;
+  strokes: Stroke[];
   selected: string | null;
   onSelect: (layer: string | null) => void;
 }
 
-function Layers({ drawing, selected, onSelect }: LayersProps) {
+function Layers({ strokes, selected, onSelect }: LayersProps) {
   const layers = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const { layer } of drawing.strokes) counts.set(layer, (counts.get(layer) ?? 0) + 1);
+    for (const { layer } of strokes) counts.set(layer, (counts.get(layer) ?? 0) + 1);
     return [...counts].sort((a, b) => b[1] - a[1]);
-  }, [drawing]);
+  }, [strokes]);
 
   return (
-    <section>
-      <h2>Layers</h2>
+    <details>
+      <summary>Layers in the file ({layers.length})</summary>
       <p>Click a layer to highlight it.</p>
       <ul className="layers">
         {layers.map(([name, count]) => (
@@ -107,6 +182,6 @@ function Layers({ drawing, selected, onSelect }: LayersProps) {
           </li>
         ))}
       </ul>
-    </section>
+    </details>
   );
 }

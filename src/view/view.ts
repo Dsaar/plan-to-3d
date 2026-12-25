@@ -19,6 +19,10 @@ export function toScreen(view: View, p: Point): Point {
 	return { x: p.x * view.scale + view.offsetX, y: -p.y * view.scale + view.offsetY };
 }
 
+export function toDrawing(view: View, p: Point): Point {
+	return { x: (p.x - view.offsetX) / view.scale, y: -(p.y - view.offsetY) / view.scale };
+}
+
 export function pan(view: View, dx: number, dy: number): View {
 	return { ...view, offsetX: view.offsetX + dx, offsetY: view.offsetY + dy };
 }

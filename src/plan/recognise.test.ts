@@ -1,0 +1,137 @@
+import { describe, expect, it } from 'vitest';
+import type { FlatDrawing } from '../dwg/flatten';
+import type { Point } from '../dwg/transform';
+import { recognise } from './recognise';
+import { lengthOf, type Wall } from './walls';
+
+/**
+ * A made-up flat, drawn in a style unlike the example file: other layer names,
+ * other units, turned at an angle, with or without hatching. Sizes are in cm.
+ *
+ *   +--------------------------------+   outside 800 x 600, walls 20 thick
+ *   |            |                   |   a 10 cm partition with a door in it
+ *   |  bedroom   |      living       |   a 120 cm window in the south wall
+ *   |            /                   |
+ *   +-----------------[ window ]-----+
+ */
+interface Style {
+	/** Drawing units per cm: 10 for millimetres, 0.01 for metres. */
+	unitsPerCm?: number;
+	turn?: number;
+	hatch?: boolean;
+	partitionLayer?: string;
+}
+
+function flat({ unitsPerCm = 1, turn = 0, hatch = false, partitionLayer = 'K-7' }: Style): FlatDrawing {
+	const drawing: FlatDrawing = { strokes: [], fills: [], symbols: [], notDrawn: {}, hidden: 0 };
+	const place = ([x, y]: number[]): Point => ({
+		x: (x * Math.cos(turn) - y * Math.sin(turn) + 5000) * unitsPerCm,
+		y: (x * Math.sin(turn) + y * Math.cos(turn) - 900) * unitsPerCm,
+	});
+	const line = (layer: string, ...points: number[][]) =>
+		drawing.strokes.push({ layer, type: points.length > 2 ? 'LWPOLYLINE' : 'LINE', points: points.map(place), symbol: null });
+	const rectangle = (layer: string, x: number, y: number, w: number, h: number) =>
+		line(layer, [x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]);
+	const door = (x: number, y: number, width: number) => {
+		line('mobilier', [x, y], [x + width, y]);
+		const arc = Array.from({ length: 13 }, (_, i) => (i / 12) * (Math.PI / 2));
+		drawing.strokes.push({
+			layer: 'mobilier', type: 'ARC', symbol: null,
+			points: arc.map((a) => place([x + width * Math.cos(a), y + width * Math.sin(a)])),
+		});
+	};
+
+	// The outer walls, as one outline that the window interrupts.
+	const outer = [
+		[400, 0], [0, 0], [0, 600], [800, 600], [800, 0], [520, 0],
+		[520, 20], [780, 20], [780, 580], [20, 580], [20, 20], [400, 20], [400, 0],
+	];
+	line('K-7', ...outer);
+	if (hatch) drawing.fills.push({ layer: 'solid stuff', loops: [outer.map(place)], symbol: null });
+	line('mobilier', [400, 10], [520, 10]);
+	line('mobilier', [400, 14], [520, 14]);
+
+	// The partition, with a door opening from y = 100 to y = 190.
+	rectangle(partitionLayer, 300, 20, 10, 80);
+	rectangle(partitionLayer, 300, 190, 10, 390);
+	door(300, 100, 90);
+	door(560, 300, 80);
+
+	// Furniture that could be mistaken for walls: a wardrobe, a counter, a floor.
+	rectangle('mobilier', 20, 400, 60, 180);
+	rectangle('mobilier', 20, 420, 30, 120);
+	rectangle('mobilier', 400, 520, 300, 60);
+	rectangle('mobilier', 450, 200, 180, 90);
+	rectangle('mobilier', 470, 215, 140, 20);
+	for (let x = 330; x < 760; x += 30) line('sol', [x, 30], [x, 180]);
+	return drawing;
+}
+
+const summary = (walls: Wall[]) =>
+	walls.map((wall) => `${Math.round(lengthOf(wall))} x ${Math.round(wall.thickness)}`).sort();
+
+/** Measured along the centre lines, from corner to corner. */
+const EXPECTED = ['780 x 20', '580 x 20', '580 x 20', '390 x 20', '270 x 20', '90 x 10', '400 x 10'].sort();
+
+describe('recognise', () => {
+	const styles: [string, Style, number][] = [
+		['plain lines in cm', {}, 5],
+		['hatched walls', { hatch: true }, 5],
+		['millimetres', { unitsPerCm: 10 }, 4],
+		['metres', { unitsPerCm: 0.01 }, 6],
+		['a building at an angle', { turn: 0.3 }, 5],
+		['hatched, in mm, at an angle', { hatch: true, unitsPerCm: 10, turn: -0.7 }, 4],
+	];
+	it.each(styles)('finds every wall and no furniture: %s', (_, style, unitCode) => {
+		const { walls } = recognise(flat(style), unitCode);
+		expect(summary(walls)).toEqual(EXPECTED);
+		expect(walls.every((wall) => wall.sure)).toBe(true);
+	});
+
+	it('works out the unit from the doors when the file does not say', () => {
+		const { unit, walls, warnings } = recognise(flat({ unitsPerCm: 10 }), 0);
+		expect(unit.name).toBe('millimetres');
+		expect(warnings[0]).toMatch(/does not state its unit/);
+		expect(summary(walls)).toEqual(EXPECTED);
+	});
+
+	it('does not believe a unit that would make the doors 9 metres wide', () => {
+		const { unit, warnings } = recognise(flat({ unitsPerCm: 10 }), 5);
+		expect(unit.name).toBe('millimetres');
+		expect(warnings[0]).toMatch(/says centimetres/);
+	});
+
+	it('finds a wall on the wrong layer, but says it is not sure', () => {
+		const { walls } = recognise(flat({ hatch: true, partitionLayer: 'mobilier' }), 5);
+		const partition = walls.filter((wall) => Math.round(wall.thickness) === 10);
+		expect(summary(partition)).toEqual(['400 x 10', '90 x 10']);
+		expect(partition.every((wall) => !wall.sure)).toBe(true);
+	});
+
+	it('ignores a crossed-out copy of the plan', () => {
+		const drawing = flat({});
+		const copy = drawing.strokes.map((stroke) => ({
+			...stroke, points: stroke.points.map((p) => ({ x: p.x - 3000, y: p.y })),
+		}));
+		copy.push(...[[[2000, -900], [2800, -300]], [[2000, -300], [2800, -900]]].map((ends) => ({
+			layer: 'x', type: 'LINE', symbol: null, points: ends.map(([x, y]) => ({ x, y })),
+		})));
+		const { sheets, sheet, walls } = recognise({ ...drawing, strokes: [...copy, ...drawing.strokes] }, 5);
+		expect(sheets.map((s) => s.crossedOut)).toEqual([false, true]);
+		expect(sheets[sheet].bounds.minX).toBeCloseTo(5000);
+		expect(summary(walls)).toEqual(EXPECTED);
+	});
+
+	it('says so when there is nothing to find, instead of failing', () => {
+		const empty: FlatDrawing = { strokes: [], fills: [], symbols: [], notDrawn: {}, hidden: 0 };
+		expect(recognise(empty, 5).warnings.join()).toMatch(/no lines/);
+		const scribble = { layer: '0', type: 'LINE', symbol: null, points: [{ x: 0, y: 0 }, { x: 100, y: 30 }] };
+		const result = recognise({ ...empty, strokes: [scribble] }, 5);
+		expect(result.walls).toEqual([]);
+		expect(result.warnings.join()).toMatch(/could not find any walls/);
+	});
+
+	it('lets the user overrule the unit', () => {
+		expect(recognise(flat({ unitsPerCm: 10 }), 0, { unitCode: 6 }).unit.name).toBe('metres');
+	});
+});
