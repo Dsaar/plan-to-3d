@@ -51,7 +51,7 @@ const FIELD_INSIDE = { across: 80, min: 50, max: 78 };
 const BUTTONS = 60;
 
 // The selected element itself. Pulled forward a little, so it wins from the wall that it covers.
-const HIGHLIGHT = new MeshBasicMaterial({ color: '#2563eb', transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+const HIGHLIGHT = new MeshBasicMaterial({ color: '#2563eb', transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -50 });
 // A faint copy that also shows through walls, so you can find it from any side.
 const GHOST = new MeshBasicMaterial({ color: '#2563eb', transparent: true, opacity: 0.18, depthWrite: false, depthTest: false });
 
@@ -80,6 +80,8 @@ export function createStage(
 	const origin = { x: (bounds.minX + bounds.maxX) / 2, y: (bounds.minY + bounds.maxY) / 2 };
 	const size = { x: (bounds.maxX - bounds.minX) / 100, y: (bounds.maxY - bounds.minY) / 100 };
 
+	/** Everything stands within this many metres of the middle, also after moving some walls. */
+	const reach = Math.max(...allWalls(first).flatMap(cornersOf).map((corner) => toSpace(corner, CEILING, origin).length())) + 5;
 	const scene = new Scene();
 	scene.background = new Color('#dde7ee');
 	const sun = new DirectionalLight('#fff4e0', 2.2);
@@ -122,6 +124,7 @@ export function createStage(
 
 		// After a turn the view glides on for a moment. This also asks for the next frame.
 		controls.update();
+		setDepth();
 		renderer.render(scene, camera);
 		labels.render(scene, camera);
 		hideOverlaps();
@@ -234,11 +237,19 @@ export function createStage(
 			camera.fov = FIELD[view.kind];
 		}
 		// Surfaces close to each other flicker when `near` is much smaller than it has to be.
-		camera.near = view.kind === 'inside' ? 0.05 : 0.5;
-		camera.far = view.kind === 'inside' ? 200 : 60 * Math.max(size.x, size.y);
 		camera.updateProjectionMatrix();
 	}
 
+	/**
+	 * The graphics card spreads a limited number of depth steps between `near` and `far`. The closer
+	 * these two lie around the building, the better it knows which of two surfaces is in front.
+	 */
+	function setDepth() {
+		const distance = camera.position.length();
+		camera.near = view.kind === 'inside' ? 0.05 : Math.max(0.1, distance - reach);
+		camera.far = distance + reach;
+		camera.updateProjectionMatrix();
+	}
 	/** Standing in a room while its wall is moved over you: stand somewhere else in that room. */
 	function stepOutOfWall() {
 		if (view.kind !== 'inside') return;

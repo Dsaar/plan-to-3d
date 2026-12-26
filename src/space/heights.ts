@@ -10,6 +10,8 @@ export const CEILING = 260;
 export const PARAPET = 105;
 /** The part of the floor below the rooms that you see from outside. */
 export const SLAB = 25;
+/** The plate lies this much below the floors. At the same height, the graphics card would mix the two up. */
+export const SLAB_GAP = 1;
 /** How high a standing person's eyes are. */
 export const EYE = 160;
 

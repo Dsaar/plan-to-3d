@@ -170,6 +170,18 @@ it('selects the room wherever you click on its floor, and not the plate below it
 	}
 });
 
+it('has nothing at the same height as a floor, because that flickers on a real graphics card', () => {
+	const model = flat();
+	const building = meshesOf(solidsOf(model), ORIGIN);
+	for (const room of model.rooms) {
+		for (const { p } of pointsInside(room)) {
+			const ray = new Raycaster(toSpace(p, 3000, ORIGIN), new Vector3(0, -1, 0));
+			const [floor, ...below] = ray.intersectObjects(building.children);
+			for (const { distance } of below) expect(distance - floor.distance).toBeGreaterThan(0.005);
+		}
+	}
+});
+
 describe('what the 3D view shows', () => {
 	const looksOf = (model: Model, id: string) => meshesIn(model).filter(({ userData }) => userData.element?.id === id).map(({ userData }) => userData.look);
 

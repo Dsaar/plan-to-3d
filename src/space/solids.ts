@@ -3,8 +3,7 @@ import type { Opening } from '../plan/openings';
 import { mergeShapes, openingShape, solidOf, subtract, type Shape } from '../plan/outline';
 import { cornersOf, lengthOf } from '../plan/walls';
 import type { Selection } from '../view/pick';
-import { CEILING, OPENING_HEIGHTS, PARAPET, SLAB } from './heights';
-
+import { CEILING, OPENING_HEIGHTS, PARAPET, SLAB, SLAB_GAP } from './heights';
 /*
  * The model as solid pieces, still in the coordinates of the plan and in cm.
  * Nothing here knows about three.js, so it can be measured in a test.
@@ -121,7 +120,7 @@ function floorLook({ home, mixed, kind }: EditRoom): Look {
 /** The floor plate that everything stands on. */
 function slabUnder(solids: Solid[]): Solid {
 	const shapes = solids.flatMap(({ prisms }) => prisms.filter(({ bottom }) => bottom === 0).map(({ shape }) => shape));
-	return { element: null, look: 'slab', prisms: mergeShapes(shapes).map((shape) => ({ shape, bottom: -SLAB, top: 0 })) };
+	return { element: null, look: 'slab', prisms: mergeShapes(shapes).map((shape) => ({ shape, bottom: -SLAB, top: -SLAB_GAP })) };
 }
 
 /** The selected element, with exactly the outline that the 2D plan highlights. */

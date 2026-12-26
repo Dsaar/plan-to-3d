@@ -31,7 +31,7 @@ export const MATERIALS: Record<Look, Material> = {
 	unsureWall: plain('#f0b45c'),
 	parapet: plain('#dcd8d0'),
 	// Pushed back a little, so the floors that lie on it always win.
-	slab: new MeshStandardMaterial({ color: '#b9b4ab', roughness: 1, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }),
+	slab: plain('#b9b4ab', 1),
 	door: plain('#a9794f', 0.6),
 	glass: new MeshStandardMaterial({ color: '#a9cfe0', roughness: 0.05, transparent: true, opacity: 0.35, depthWrite: false }),
 	floor: plain('#c9a27a', 0.6),
