@@ -119,7 +119,18 @@ function closeCorners(pairs: Wall[], walls: Wall[]): Wall[] {
 		const length = lengthOf(pair);
 		let [start, end] = [0, length];
 		for (const other of [...pairs, ...walls]) {
-			const crossing = other === pair ? null : crossingAt(pair, other);
+			if (other === pair) continue;
+			if (isParallel(pair, other)) {
+				// The same line going on, after a small gap.
+				const [a, b] = [local(pair, other.from), local(pair, other.to)];
+				if (Math.abs(a.across) > (pair.thickness + other.thickness) / 2) continue;
+				for (const { along } of [a, b]) {
+					if (along < 0 && along > -CORNER_GAP) start = Math.min(start, along);
+					if (along > length && along < length + CORNER_GAP) end = Math.max(end, along);
+				}
+				continue;
+			}
+			const crossing = crossingAt(pair, other);
 			if (!crossing || crossing.missedBy > CORNER_GAP + pair.thickness / 2) continue;
 			const { along, half } = crossing;
 			if (along < 0 && along > -half - CORNER_GAP) start = Math.min(start, along);
@@ -148,7 +159,8 @@ function joinPieces(pieces: Wall[]): Wall[] {
 	const joined: Wall[] = [];
 	for (const piece of pieces) {
 		const last = joined[joined.length - 1];
-		if (last && last.to.x === piece.from.x && last.to.y === piece.from.y) last.to = piece.to;
+		// Two sides of a corner also share a point, but they are not one piece.
+		if (last && isParallel(last, piece) && last.to.x === piece.from.x && last.to.y === piece.from.y) last.to = piece.to;
 		else joined.push({ ...piece });
 	}
 	return joined;

@@ -1,53 +1,76 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { Stroke } from '../dwg/flatten';
 import type { Point } from '../dwg/transform';
-import type { Plan } from '../plan/recognise';
+import { allWalls, type Model } from '../edit/model';
 import { boundsOf } from '../plan/sheets';
 import { cornersOf } from '../plan/walls';
-import { planLayers, roomTexts, strokesPath } from './draw';
+import { dimensionsOf, drawDimensions, type Box } from './dimensions';
+import { gripOf, planLayers, roomTexts, strokesPath, type Grip } from './draw';
 import { pickAt, type Selection } from './pick';
 import { fit, mainBounds, pan, toDrawing, toScreen, zoomAt, type View } from './view';
 
 interface Props {
-	plan: Plan;
+	model: Model;
+	/** The original drawing. Empty when the plan was restored from an earlier visit. */
+	strokes: Stroke[];
 	highlightedLayer: string | null;
 	showLines: boolean;
+	showDimensions: boolean;
 	selection: Selection | null;
-	onSelect: (selection: Selection | null) => void;
+	/** Waiting for a click that says where to put a new door or window. */
+	placing: boolean;
+	/** Points are in drawing coordinates. `slack` is how far off a click may be, in cm. */
+	onClick: (at: Point, slack: number) => void;
+	/** The selected element is being dragged. Ends with a drop, or with a cancel. */
+	onDrag: (from: Point, to: Point) => void;
+	onDrop: () => void;
+	onCancel: () => void;
 }
 
 /** A press that moves less than this many pixels is a click, not a drag. */
 const CLICK_SLOP = 5;
+/** How far from an element a press still counts, in pixels. A finger is less exact than a mouse. */
+const SLACK = { mouse: 4, touch: 12 };
+const GRIP = 10;
+const NO_STROKES = { base: new Path2D(), highlight: new Path2D() };
 
-/** Draws the plan on a canvas. Drag to pan, scroll or pinch to zoom, click to select. */
-export function PlanView({ plan, highlightedLayer, showLines, selection, onSelect }: Props) {
-	const { strokes } = plan;
+/** Draws the plan on a canvas. Drag the selected element to move it, drag anywhere else to pan. */
+export function PlanView(props: Props) {
+	const { model, strokes, highlightedLayer, showLines, showDimensions, selection } = props;
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	// The camera lives in a ref, not in state: it changes on every mouse move
 	// and only the canvas needs to know, so React should not re-render.
 	const viewRef = useRef<View | null>(null);
 	const redrawRef = useRef(() => { });
+	// The pointer handlers below are attached once, and look up the current props here.
+	// Attaching them again for each new model would interrupt a drag.
+	const propsRef = useRef(props);
+	useEffect(() => {
+		propsRef.current = props;
+	});
 
 	// Start with the apartment in view, or with everything if we found no apartment.
 	const bounds = useMemo(() => {
-		const own = [...plan.walls.filter((wall) => wall.home), ...plan.parapets];
-		if (own.length > 0) return boundsOf(own.flatMap(cornersOf));
-		return mainBounds(plan.strokes.flatMap((s) => s.points));
-	}, [plan]);
+		const own = allWalls(model).filter((wall) => wall.home || model.parapets.includes(wall));
+		const shown = own.length > 0 ? own : model.walls;
+		if (shown.length > 0) return boundsOf(shown.flatMap(cornersOf));
+		return mainBounds(strokes.flatMap((s) => s.points));
+	}, [model, strokes]);
 	const paths = useMemo(() => {
+		if (strokes.length === 0) return NO_STROKES;
 		const isOn = (stroke: Stroke) => stroke.layer === highlightedLayer;
 		return {
 			base: strokesPath(strokes.filter((stroke) => !isOn(stroke))),
 			highlight: strokesPath(strokes.filter(isOn)),
 		};
 	}, [strokes, highlightedLayer]);
-	const layers = useMemo(() => planLayers(plan, selection), [plan, selection]);
-	const texts = useMemo(() => roomTexts(plan), [plan]);
-
-	// A new drawing starts fitted to the screen.
-	useEffect(() => {
-		viewRef.current = null;
-	}, [strokes]);
+	const layers = useMemo(() => planLayers(model, selection), [model, selection]);
+	const texts = useMemo(() => roomTexts(model), [model]);
+	const dimensions = useMemo(() => (showDimensions
+		? dimensionsOf(model, selection)
+		// What is selected always shows its size.
+		: dimensionsOf(model, selection).filter(({ selected }) => selected)), [model, selection, showDimensions]);
+	const grip = useMemo(() => gripOf(model, selection), [model, selection]);
 
 	useEffect(() => {
 		const canvas = canvasRef.current!;
@@ -84,20 +107,26 @@ export function PlanView({ plan, highlightedLayer, showLines, selection, onSelec
 			// Text is drawn in screen pixels, so it stays readable and is not mirrored.
 			context.setTransform(ratio, 0, 0, ratio, 0, 0);
 			context.textAlign = 'center';
+			context.textBaseline = 'alphabetic';
 			context.lineJoin = 'round';
+			const taken: Box[] = [];
 			for (const { at, lines, width: room } of texts) {
 				const p = toScreen(view, at);
 				lines.forEach((line, i) => {
 					context.font = `${i === 0 ? 600 : 400} 13px system-ui, sans-serif`;
-					if (context.measureText(line).width > room * view.scale) return;
+					const textWidth = context.measureText(line).width;
+					if (textWidth > room * view.scale) return;
 					const y = p.y + i * 17 - 2;
 					context.lineWidth = 4;
 					context.strokeStyle = '#ffffffd9';
 					context.strokeText(line, p.x, y);
 					context.fillStyle = '#0f172a';
 					context.fillText(line, p.x, y);
+					taken.push({ x: p.x, y: y - 4, width: textWidth, height: 16 });
 				});
 			}
+			drawDimensions(context, view, dimensions, taken);
+			if (grip) drawGrip(context, view, grip);
 		}
 
 		// Many moves can arrive between two screen refreshes. Draw once for all.
@@ -113,20 +142,40 @@ export function PlanView({ plan, highlightedLayer, showLines, selection, onSelec
 			resize.disconnect();
 			cancelAnimationFrame(frame);
 		};
-	}, [bounds, paths, layers, texts, showLines, highlightedLayer]);
+	}, [bounds, paths, layers, texts, dimensions, grip, showLines, highlightedLayer]);
 
 	useEffect(() => {
 		const canvas = canvasRef.current!;
 		const pointers = new Map<number, Point>();
 		/** Where the press began, for as long as it can still be a click. */
 		let press: Point | null = null;
+		/** Where the selected element was picked up, in the drawing. Null = this press pans. */
+		let held: Point | null = null;
+		let dragging = false;
+
 		const position = (event: MouseEvent): Point => {
 			const box = canvas.getBoundingClientRect();
 			return { x: event.clientX - box.left, y: event.clientY - box.top };
 		};
+		const slackOf = (event: PointerEvent) => (event.pointerType === 'touch' ? SLACK.touch : SLACK.mouse);
 		const change = (update: (view: View) => View) => {
 			if (viewRef.current) viewRef.current = update(viewRef.current);
 			redrawRef.current();
+		};
+		const isOnSelected = (event: PointerEvent): boolean => {
+			const { model, selection, placing } = propsRef.current;
+			const view = viewRef.current;
+			const grip = gripOf(model, selection);
+			if (!view || !grip || placing) return false;
+			const p = position(event);
+			const centre = toScreen(view, grip.at);
+			if (Math.hypot(p.x - centre.x, p.y - centre.y) < GRIP + slackOf(event)) return true;
+			return pickAt(model, toDrawing(view, p), slackOf(event) / view.scale)?.id === selection!.id;
+		};
+		const stopDragging = (keep: boolean) => {
+			if (dragging) propsRef.current[keep ? 'onDrop' : 'onCancel']();
+			dragging = false;
+			held = null;
 		};
 
 		const onWheel = (event: WheelEvent) => {
@@ -137,16 +186,29 @@ export function PlanView({ plan, highlightedLayer, showLines, selection, onSelec
 		};
 		const onDown = (event: PointerEvent) => {
 			canvas.setPointerCapture(event.pointerId);
+			// Leave the number field that may still have the focus, so its value counts.
+			if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 			pointers.set(event.pointerId, position(event));
 			press = pointers.size === 1 ? position(event) : null;
+			// A second finger means zoom, so put back what the first one was moving.
+			if (pointers.size > 1) stopDragging(false);
+			else if (viewRef.current && isOnSelected(event)) held = toDrawing(viewRef.current, press!);
 		};
 		const onMove = (event: PointerEvent) => {
 			const before = pointers.get(event.pointerId);
-			if (!before) return;
+			if (!before) {
+				canvas.style.cursor = propsRef.current.placing ? 'crosshair' : isOnSelected(event) ? 'move' : '';
+				return;
+			}
 			const after = position(event);
 			if (press && Math.hypot(after.x - press.x, after.y - press.y) < CLICK_SLOP) return;
 			press = null;
 			pointers.set(event.pointerId, after);
+			if (held && viewRef.current) {
+				dragging = true;
+				propsRef.current.onDrag(held, toDrawing(viewRef.current, after));
+				return;
+			}
 			const other = [...pointers].find(([id]) => id !== event.pointerId)?.[1];
 			if (!other) {
 				change((view) => pan(view, after.x - before.x, after.y - before.y));
@@ -159,11 +221,10 @@ export function PlanView({ plan, highlightedLayer, showLines, selection, onSelec
 		const onUp = (event: PointerEvent) => {
 			pointers.delete(event.pointerId);
 			const view = viewRef.current;
-			if (press && view && event.type === 'pointerup') {
-				// Allow a few pixels of slack, so thin walls are easy to hit.
-				onSelect(pickAt(plan, toDrawing(view, press), 4 / view.scale));
-			}
+			const isUp = event.type === 'pointerup';
+			if (press && view && isUp) propsRef.current.onClick(toDrawing(view, press), slackOf(event) / view.scale);
 			press = null;
+			stopDragging(isUp);
 		};
 
 		// React's onWheel cannot call preventDefault, so listen on the canvas itself.
@@ -179,7 +240,7 @@ export function PlanView({ plan, highlightedLayer, showLines, selection, onSelec
 			canvas.removeEventListener('pointerup', onUp);
 			canvas.removeEventListener('pointercancel', onUp);
 		};
-	}, [plan, onSelect]);
+	}, []);
 
 	function showAll() {
 		viewRef.current = null;
@@ -187,9 +248,34 @@ export function PlanView({ plan, highlightedLayer, showLines, selection, onSelec
 	}
 
 	return (
-		<div className="plan">
+		<>
 			<canvas ref={canvasRef} aria-label="Floor plan" />
-			<button type="button" onClick={showAll}>Show all</button>
-		</div>
+			<button type="button" className="show-all" onClick={showAll}>Show all</button>
+		</>
 	);
+}
+
+/** A round handle with an arrow on both sides. */
+function drawGrip(context: CanvasRenderingContext2D, view: View, { at, direction }: Grip) {
+	const { x, y } = toScreen(view, at);
+	context.save();
+	context.translate(x, y);
+	context.rotate(Math.atan2(-direction.y, direction.x));
+	context.beginPath();
+	context.arc(0, 0, GRIP, 0, 2 * Math.PI);
+	context.fillStyle = '#fff';
+	context.fill();
+	context.lineWidth = 2;
+	context.strokeStyle = '#1d4ed8';
+	context.stroke();
+	context.beginPath();
+	for (const side of [-1, 1]) {
+		context.moveTo(side * 2, 0);
+		context.lineTo(side * 6, 0);
+		context.moveTo(side * 3.5, -2.5);
+		context.lineTo(side * 6, 0);
+		context.lineTo(side * 3.5, 2.5);
+	}
+	context.stroke();
+	context.restore();
 }

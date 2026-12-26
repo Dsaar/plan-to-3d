@@ -1,12 +1,18 @@
-import { useMemo, useState, type ChangeEvent } from 'react';
+import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
 import type { ReadReport, WorkerReply, WorkerRequest } from './dwg/worker';
 import type { Stroke } from './dwg/flatten';
+import type { Point } from './dwg/transform';
+import { addOpening, dragItem, removeOpening, removeWall } from './edit/edits';
+import { allWalls, startModel, type Model } from './edit/model';
+import { useEditor } from './edit/useEditor';
+import { Selected } from './panel/Selected';
 import type { Choices, Plan } from './plan/recognise';
 import { UNITS } from './plan/units';
-import { lengthOf } from './plan/walls';
-import { COLOURS } from './view/draw';
-import type { Selection } from './view/pick';
+import { local } from './plan/walls';
+import { gripOf } from './view/draw';
+import { pickAt, type Selection } from './view/pick';
 import { PlanView } from './view/PlanView';
+import { wallAt } from './view/wallAt';
 
 function readInWorker(request: WorkerRequest): Promise<WorkerReply> {
   return new Promise((resolve) => {
@@ -22,23 +28,47 @@ function readInWorker(request: WorkerRequest): Promise<WorkerReply> {
   });
 }
 
+/** The drawing as it was read. Not kept after a refresh, because the DWG itself is never saved. */
+interface Drawing {
+  file: File;
+  choices: Choices;
+  plan: Plan;
+  report: ReadReport;
+  ms: number;
+}
+
+const NO_STROKES: Stroke[] = [];
+const ARROWS: Record<string, Point> = {
+  ArrowUp: { x: 0, y: 1 }, ArrowDown: { x: 0, y: -1 }, ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 },
+};
+
 export function App() {
-  const [file, setFile] = useState<File | null>(null);
-  const [choices, setChoices] = useState<Choices>({});
-  const [reply, setReply] = useState<WorkerReply | null>(null);
+  const editor = useEditor();
+  const [drawing, setDrawing] = useState<Drawing | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [layer, setLayer] = useState<string | null>(null);
-  const [selection, setSelection] = useState<Selection | null>(null);
   const [showLines, setShowLines] = useState(true);
+  const [showDimensions, setShowDimensions] = useState(true);
+  /** What the next click on a wall adds. */
+  const [placing, setPlacing] = useState<'door' | 'window' | null>(null);
+  const { opened, model, selection } = editor;
 
-  async function read(nextFile: File, nextChoices: Choices) {
-    setFile(nextFile);
-    setChoices(nextChoices);
+  async function read(file: File, choices: Choices) {
+    if (editor.isChanged && !confirm('This reads the drawing from the start and drops your changes. Go on?')) return;
     setBusy(true);
-    setLayer(null);
-    setSelection(null);
-    setReply(await readInWorker({ file: await nextFile.arrayBuffer(), choices: nextChoices }));
+    setError(null);
+    const reply = await readInWorker({ file: await file.arrayBuffer(), choices });
     setBusy(false);
+    if (!reply.ok) {
+      setError(reply.error);
+      return;
+    }
+    const original = startModel(reply.plan);
+    editor.open({ fileName: file.name, warnings: warningsFor(reply.plan, reply.report), original, model: original });
+    setDrawing({ file, choices, plan: reply.plan, report: reply.report, ms: reply.ms });
+    setLayer(null);
+    setPlacing(null);
   }
 
   function onFile(event: ChangeEvent<HTMLInputElement>) {
@@ -46,7 +76,66 @@ export function App() {
     if (next) void read(next, {});
   }
 
-  const result = !busy && reply?.ok ? reply : null;
+  function startOver() {
+    if (!confirm('This removes the plan and your changes from this browser. Go on?')) return;
+    editor.close();
+    setDrawing(null);
+    setPlacing(null);
+  }
+
+  function onClick(at: Point, slack: number) {
+    if (!model) return;
+    if (!placing) {
+      editor.select(pickAt(model, at, slack));
+      return;
+    }
+    const walls = allWalls(model);
+    const index = wallAt(walls, at, slack);
+    // Missed the wall: keep waiting.
+    if (index === null) return;
+    editor.apply((m) => addOpening(m, walls[index].id, local(walls[index], at).along, placing));
+    setPlacing(null);
+  }
+
+  function removeSelected() {
+    if (!selection || selection.kind === 'room') return;
+    const remove = selection.kind === 'wall' ? removeWall : removeOpening;
+    editor.apply((m) => remove(m, selection.id));
+  }
+
+  function onKey(event: KeyboardEvent) {
+    if (!model || busy || (event.target as HTMLElement).closest('input, select')) return;
+    const key = event.key.toLowerCase();
+    if (event.metaKey || event.ctrlKey) {
+      if (key === 'z') (event.shiftKey ? editor.redo : editor.undo)();
+      else if (key === 'y') editor.redo();
+      else return;
+    } else if (key === 'escape') {
+      if (placing) setPlacing(null);
+      else editor.select(null);
+    } else if (key === 'delete' || key === 'backspace') {
+      removeSelected();
+    } else if (event.key in ARROWS) {
+      const grip = gripOf(model, selection);
+      if (!grip) return;
+      // Only the arrows that point the way the element can move.
+      const arrow = ARROWS[event.key];
+      const along = arrow.x * grip.direction.x + arrow.y * grip.direction.y;
+      const step = event.shiftKey ? 10 : 1;
+      if (Math.abs(along) < 0.5) return;
+      const to = { x: grip.at.x + grip.direction.x * step * Math.sign(along), y: grip.at.y + grip.direction.y * step * Math.sign(along) };
+      editor.apply((m) => dragItem(m, selection!.id, grip.at, to), event.repeat);
+    } else {
+      return;
+    }
+    event.preventDefault();
+  }
+
+  // Without a list of dependencies this runs after every render, so it always sees the latest plan.
+  useEffect(() => {
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
   return (
     <div className="app">
@@ -54,99 +143,120 @@ export function App() {
         <h1>Plan to 3D</h1>
         <label>
           Open a DWG floor plan
-          <input type="file" accept=".dwg" onChange={onFile} disabled={busy} />
+          <input
+            type="file"
+            accept=".dwg"
+            // Forget the last choice first, or choosing the same file again would not be noticed.
+            onClick={(event) => { event.currentTarget.value = ''; }}
+            onChange={onFile}
+            disabled={busy}
+          />
         </label>
         {busy && <p>Reading the drawing…</p>}
-        {!busy && reply && !reply.ok && <p role="alert">Could not read this file: {reply.error}</p>}
-        {result && file && (
+        {error && <p role="alert">Could not read this file: {error}</p>}
+        {!busy && opened && model && (
           <>
-            <Selected plan={result.plan} selection={selection} />
-            <Rooms plan={result.plan} selection={selection} onSelect={setSelection} />
-            <Warnings plan={result.plan} report={result.report} />
-            <Corrections plan={result.plan} onChange={(change) => read(file, { ...choices, ...change })} />
-            <label className="check">
-              <input type="checkbox" checked={showLines} onChange={(event) => setShowLines(event.target.checked)} />
-              Show the original drawing
-            </label>
-            <Layers strokes={result.plan.strokes} selected={layer} onSelect={setLayer} />
             <p>
-              {result.report.entityCount.toLocaleString()} entities, {result.plan.strokes.length.toLocaleString()} lines
-              and curves, read in {result.ms} ms.
+              <bdi>{opened.fileName}</bdi>{editor.isChanged ? ', with your changes' : ''}.{' '}
+              {editor.isSaved ? 'Kept in this browser only.' : 'This browser cannot save it, so a refresh loses it.'}
+              {!drawing && ' To see the original lines again, open the DWG again.'}
             </p>
+            <p className="buttons">
+              {editor.isChanged && (
+                <button type="button" onClick={() => editor.apply(() => ({ model: opened.original, notice: null }))}>Back to the original</button>
+              )}
+              <button type="button" onClick={startOver}>Start over</button>
+            </p>
+            <Selected model={model} selection={selection} onEdit={editor.apply} />
+            <Rooms model={model} selection={selection} onSelect={editor.select} />
+            <Warnings model={model} read={opened.warnings} />
+            {drawing && (
+              <Corrections plan={drawing.plan} onChange={(change) => read(drawing.file, { ...drawing.choices, ...change })} />
+            )}
+            <label className="check">
+              <input type="checkbox" checked={showDimensions} onChange={(event) => setShowDimensions(event.target.checked)} />
+              Show dimensions, in cm
+            </label>
+            {drawing && (
+              <>
+                <label className="check">
+                  <input type="checkbox" checked={showLines} onChange={(event) => setShowLines(event.target.checked)} />
+                  Show the original drawing
+                </label>
+                <Layers strokes={drawing.plan.strokes} selected={layer} onSelect={setLayer} />
+                <p>
+                  {drawing.report.entityCount.toLocaleString()} entities, {drawing.plan.strokes.length.toLocaleString()} lines
+                  and curves, read in {drawing.ms} ms.
+                </p>
+              </>
+            )}
           </>
         )}
       </aside>
-      {result && (
-        <PlanView
-          plan={result.plan}
-          highlightedLayer={layer}
-          showLines={showLines}
-          selection={selection}
-          onSelect={setSelection}
-        />
+      {!busy && opened && model && (
+        <div className="plan">
+          <PlanView
+            // Another plan starts with a fresh camera. An edit does not.
+            key={editor.planNumber}
+            model={model}
+            strokes={drawing?.plan.strokes ?? NO_STROKES}
+            highlightedLayer={layer}
+            showLines={showLines}
+            showDimensions={showDimensions}
+            selection={selection}
+            placing={placing !== null}
+            onClick={onClick}
+            onDrag={(from, to) => selection && editor.preview((m) => dragItem(m, selection.id, from, to))}
+            onDrop={() => editor.finishPreview(true)}
+            onCancel={() => editor.finishPreview(false)}
+          />
+          <div className="tools">
+            <button type="button" onClick={editor.undo} disabled={!editor.canUndo}>Undo</button>
+            <button type="button" onClick={editor.redo} disabled={!editor.canRedo}>Redo</button>
+            {(['door', 'window'] as const).map((kind) => (
+              <button key={kind} type="button" aria-pressed={placing === kind} onClick={() => setPlacing(placing === kind ? null : kind)}>
+                Add {kind}
+              </button>
+            ))}
+          </div>
+          <p className="notice" role="status">
+            {placing ? `Click the wall where the ${placing} should go. Esc cancels.` : editor.notice}
+          </p>
+        </div>
       )}
     </div>
   );
 }
 
-/** The exact measurements of whatever is selected. */
-function Selected({ plan, selection }: { plan: Plan; selection: Selection | null }) {
-  return (
-    <section aria-live="polite">
-      <h2>Selected</h2>
-      <p>{selection ? describe(plan, selection) : 'Click a wall, a door, a window or a room to measure it.'}</p>
-      <p className="legend">
-        <Key colour={COLOURS.door}>Door</Key>
-        <Key colour={COLOURS.window}>Window</Key>
-        <Key colour={COLOURS.passage}>Open gap</Key>
-        <Key colour={COLOURS.parapet}>Parapet</Key>
-      </p>
-    </section>
-  );
-}
-
-function Key({ colour, children }: { colour: string; children: string }) {
-  return <span><i style={{ background: colour }} /> {children}</span>;
-}
-
-function describe({ walls, rooms }: Plan, selection: Selection): string {
-  if (selection.kind === 'room') {
-    const { name, area, kind, home } = rooms[selection.room];
-    const title = name ?? (kind === 'balcony' ? 'Balcony' : 'Room without a name');
-    // The invisible marks around the title keep Hebrew from reordering the number.
-    return `\u2068${title}\u2069: ${area.toFixed(2)} m².${home ? '' : ' Not part of the apartment.'}`;
-  }
-  const wall = walls[selection.wall];
-  if (selection.kind === 'opening') {
-    const { kind, width, sure } = wall.openings[selection.opening];
-    const title = { door: 'Door', window: 'Window', passage: 'Open gap' }[kind];
-    return `${title}: ${width.toFixed(0)} cm wide, in a wall ${wall.thickness.toFixed(0)} cm thick.${sure ? '' : ' We are not sure about its type.'}`;
-  }
-  const inside = wall.openings.length > 0 ? `, with ${wall.openings.length} opening(s)` : '';
-  return `Wall: ${metres(lengthOf(wall), 2)} m long along its centre line, ${wall.thickness.toFixed(0)} cm thick${inside}.`
-    + (wall.sure ? '' : ' We are not sure this is a wall.');
+/** Everything a person should know about how the drawing was read. */
+function warningsFor(plan: Plan, { hidden, notDrawn }: ReadReport): string[] {
+  const warnings = [...plan.warnings];
+  if (hidden > 0) warnings.push(`${hidden.toLocaleString()} entities are on hidden layers and were left out.`);
+  const unused = Object.entries(notDrawn).sort((a, b) => b[1] - a[1]);
+  if (unused.length > 0) warnings.push(`Not used yet: ${unused.map(([type, count]) => `${count} ${type}`).join(', ')}.`);
+  return warnings;
 }
 
 interface RoomsProps {
-  plan: Plan;
+  model: Model;
   selection: Selection | null;
   onSelect: (selection: Selection) => void;
 }
 
-function Rooms({ plan, selection, onSelect }: RoomsProps) {
-  const own = plan.rooms.map((room, index) => ({ room, index })).filter(({ room }) => room.home);
-  const total = own.filter(({ room }) => room.kind === 'room').reduce((sum, { room }) => sum + room.area, 0);
+function Rooms({ model, selection, onSelect }: RoomsProps) {
+  const own = model.rooms.filter((room) => room.home);
+  const total = own.filter(({ kind }) => kind === 'room').reduce((sum, { area }) => sum + area, 0);
   if (own.length === 0) return null;
   return (
     <section>
       <h2>Rooms</h2>
       <ul className="list">
-        {own.map(({ room, index }) => (
-          <li key={index}>
+        {own.map((room) => (
+          <li key={room.id}>
             <button
               type="button"
-              aria-pressed={selection?.kind === 'room' && selection.room === index}
-              onClick={() => onSelect({ kind: 'room', room: index })}
+              aria-pressed={selection?.id === room.id}
+              onClick={() => onSelect({ kind: 'room', id: room.id })}
             >
               <bdi>{room.name ?? (room.kind === 'balcony' ? 'Balcony' : 'Room')}</bdi> <span>{room.area.toFixed(2)} m²</span>
             </button>
@@ -160,20 +270,34 @@ function Rooms({ plan, selection, onSelect }: RoomsProps) {
   );
 }
 
-function Warnings({ plan, report }: { plan: Plan; report: ReadReport }) {
-  const notDrawn = Object.entries(report.notDrawn).sort((a, b) => b[1] - a[1]);
+function Warnings({ model, read }: { model: Model; read: string[] }) {
+  const open = model.lost.filter(({ home }) => home);
+  const mixed = model.rooms.filter((room) => room.home && room.mixed);
   return (
     <section>
       <h2>Warnings</h2>
-      <ul>
-        {plan.warnings.map((warning) => <li key={warning}>{warning}</li>)}
-        {report.hidden > 0 && (
-          <li>{report.hidden.toLocaleString()} entities are on hidden layers and were left out.</li>
-        )}
-        {notDrawn.length > 0 && (
-          <li>Not used yet: {notDrawn.map(([type, count]) => `${count} ${type}`).join(', ')}.</li>
-        )}
-      </ul>
+      {open.length + mixed.length > 0 && (
+        <ul className="problems">
+          {open.map(({ id, name, kind }) => (
+            <li key={id}>
+              <bdi>{name ?? (kind === 'balcony' ? 'Balcony' : 'A room')}</bdi> is no longer closed off by walls, so it has no area now.
+              It is pink on the plan.
+            </li>
+          ))}
+          {mixed.map(({ id, name }) => (
+            <li key={id}>
+              <bdi>{name ?? 'A room'}</bdi> now runs on into the open air or into the rest of the building, because the wall between them is
+              gone. Its area counts all of it.
+            </li>
+          ))}
+        </ul>
+      )}
+      {read.length > 0 && (
+        <>
+          <p>When we read the drawing:</p>
+          <ul>{read.map((warning) => <li key={warning}>{warning}</li>)}</ul>
+        </>
+      )}
     </section>
   );
 }
@@ -205,8 +329,8 @@ function Corrections({ plan, onChange }: { plan: Plan; onChange: (change: Choice
   );
 }
 
-function metres(cm: number, decimals = 0): string {
-  return (cm / 100).toFixed(decimals);
+function metres(cm: number): string {
+  return (cm / 100).toFixed(0);
 }
 
 interface LayersProps {

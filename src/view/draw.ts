@@ -1,9 +1,9 @@
 import type { Stroke } from '../dwg/flatten';
 import type { Point } from '../dwg/transform';
+import { allWalls, findOpening, findWall, type Model } from '../edit/model';
 import type { Opening } from '../plan/openings';
 import { centreOf, solidOf, widthAt } from '../plan/outline';
-import type { Plan } from '../plan/recognise';
-import { cornersOf, pointOn, type Wall } from '../plan/walls';
+import { cornersOf, lengthOf, pointOn, type Wall } from '../plan/walls';
 import type { Selection } from './pick';
 
 export const COLOURS = {
@@ -17,6 +17,8 @@ export const COLOURS = {
 	passage: '#94a3b8',
 	room: '#e8f0fb',
 	balcony: '#e6f4e8',
+	/** A room that an edit has opened up. */
+	open: '#fde3e0',
 	selected: '#2563eb',
 	selectedRoom: '#2563eb55',
 };
@@ -30,21 +32,24 @@ interface Layer {
 }
 
 /** The plan as shapes, from bottom to top. Built once, then drawn at any zoom. */
-export function planLayers({ walls, parapets, rooms }: Plan, selection: Selection | null): Layer[] {
+export function planLayers(model: Model, selection: Selection | null): Layer[] {
+	const { walls, parapets, rooms, lost } = model;
+	const all = allWalls(model);
 	const own = walls.filter((wall) => wall.home);
 	const openings = own.flatMap((wall) => wall.openings.map((opening) => ({ wall, opening })));
 	const ofKind = (kind: Opening['kind']) =>
 		toPath(openings.filter(({ opening }) => opening.kind === kind).map(({ wall, opening }) => openingShape(wall, opening, Math.max(8, wall.thickness * 0.35))));
-	const outlines = (kind: 'room' | 'balcony') =>
-		toPath(rooms.filter((room) => room.home && room.kind === kind).flatMap(({ outline, holes }) => [outline, ...holes]));
+	const loopsOf = (list: Model['rooms']) => toPath(list.filter(({ home }) => home).flatMap(({ outline, holes }) => [outline, ...holes]));
+	const outlines = (kind: 'room' | 'balcony') => loopsOf(rooms.filter((room) => room.kind === kind && !room.mixed));
 
 	const layers: Layer[] = [
+		{ path: loopsOf([...lost, ...rooms.filter((room) => room.mixed)]), colour: COLOURS.open, rule: 'evenodd' },
 		{ path: outlines('balcony'), colour: COLOURS.balcony, rule: 'evenodd' },
 		{ path: outlines('room'), colour: COLOURS.room, rule: 'evenodd' },
-		{ path: toPath(walls.filter((wall) => !wall.home).map((wall) => solidOf(wall, walls))), colour: COLOURS.otherWall },
-		{ path: toPath(parapets.map((parapet) => solidOf(parapet, [...walls, ...parapets]))), colour: COLOURS.parapet },
-		{ path: toPath(own.filter((wall) => wall.sure).map((wall) => solidOf(wall, walls))), colour: COLOURS.wall },
-		{ path: toPath(own.filter((wall) => !wall.sure).map((wall) => solidOf(wall, walls))), colour: COLOURS.unsure },
+		{ path: toPath(walls.filter((wall) => !wall.home).map((wall) => solidOf(wall, all))), colour: COLOURS.otherWall },
+		{ path: toPath(parapets.map((parapet) => solidOf(parapet, all))), colour: COLOURS.parapet },
+		{ path: toPath(own.filter((wall) => wall.sure).map((wall) => solidOf(wall, all))), colour: COLOURS.wall },
+		{ path: toPath(own.filter((wall) => !wall.sure).map((wall) => solidOf(wall, all))), colour: COLOURS.unsure },
 		// Openings: a white gap, with a coloured strip in the middle that shows the type.
 		{ path: toPath(openings.map(({ wall, opening }) => openingShape(wall, opening, wall.thickness))), colour: '#fff' },
 		{ path: ofKind('window'), colour: COLOURS.window },
@@ -53,16 +58,34 @@ export function planLayers({ walls, parapets, rooms }: Plan, selection: Selectio
 	];
 	if (selection) {
 		const colour = selection.kind === 'room' ? COLOURS.selectedRoom : COLOURS.selected;
-		layers.push({ path: toPath(selectedShapes(walls, rooms, selection)), colour, rule: 'evenodd' });
+		layers.push({ path: toPath(selectedShapes(model, selection)), colour, rule: 'evenodd' });
 	}
 	return layers;
 }
 
-function selectedShapes(walls: Wall[], rooms: Plan['rooms'], selection: Selection): Point[][] {
-	if (selection.kind === 'room') return [rooms[selection.room].outline, ...rooms[selection.room].holes];
-	const wall = walls[selection.wall];
-	if (selection.kind === 'opening') return [openingShape(wall, wall.openings[selection.opening], wall.thickness)];
-	return [cornersOf(wall)];
+function selectedShapes(model: Model, { kind, id }: Selection): Point[][] {
+	if (kind === 'room') return model.rooms.filter((room) => room.id === id).flatMap(({ outline, holes }) => [outline, ...holes]);
+	const found = findOpening(model, id);
+	if (found) return [openingShape(found.wall, found.opening, found.wall.thickness)];
+	const wall = findWall(model, id);
+	return wall ? [cornersOf(wall)] : [];
+}
+
+/** The handle that shows a selected wall or opening can be dragged, and in which direction. */
+export interface Grip {
+	at: Point;
+	/** The directions it moves in, 1 long. */
+	direction: Point;
+}
+
+export function gripOf(model: Model, selection: Selection | null): Grip | null {
+	if (!selection || selection.kind === 'room') return null;
+	const found = findOpening(model, selection.id);
+	const wall = found?.wall ?? findWall(model, selection.id);
+	if (!wall) return null;
+	const at = pointOn(wall, found ? found.opening.at : lengthOf(wall) / 2);
+	const next = found ? pointOn(wall, found.opening.at + 1) : pointOn(wall, lengthOf(wall) / 2, 1);
+	return { at, direction: { x: next.x - at.x, y: next.y - at.y } };
 }
 
 function openingShape(wall: Wall, { at, width }: Opening, depth: number): Point[] {
@@ -78,11 +101,11 @@ export interface RoomText {
 	width: number;
 }
 
-export function roomTexts({ rooms }: Plan): RoomText[] {
-	return rooms.filter((room) => room.home).map((room) => {
+export function roomTexts({ rooms, lost }: Model): RoomText[] {
+	return [...rooms, ...lost].filter((room) => room.home).map((room) => {
 		const at = centreOf(room);
 		const name = room.name ?? (room.kind === 'balcony' ? 'Balcony' : 'Room');
-		return { at, lines: [name, `${room.area.toFixed(2)} m²`], width: widthAt(room, at) };
+		return { at, lines: [name, lost.includes(room) ? 'not closed' : `${room.area.toFixed(2)} m²`], width: widthAt(room, at) };
 	});
 }
 

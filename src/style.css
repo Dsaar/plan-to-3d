@@ -146,16 +146,102 @@ select {
 	cursor: grabbing;
 }
 
-.plan>button {
-	position: absolute;
-	top: 12px;
-	right: 12px;
+.plan button,
+aside section>button,
+.buttons button {
 	padding: 6px 12px;
 	font: inherit;
 	border: 1px solid #b8c1cb;
 	border-radius: 6px;
 	background: #fff;
+	color: inherit;
 	cursor: pointer;
+}
+
+.plan button:disabled {
+	color: #94a3b8;
+	cursor: default;
+}
+
+.plan button[aria-pressed='true'] {
+	background: #1d4ed8;
+	border-color: #1d4ed8;
+	color: #fff;
+}
+
+.show-all {
+	position: absolute;
+	top: 12px;
+	right: 12px;
+}
+
+.tools {
+	position: absolute;
+	top: 12px;
+	left: 12px;
+	/* Room for "Show all" on a narrow screen. */
+	right: 104px;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	pointer-events: none;
+}
+
+.tools button {
+	pointer-events: auto;
+}
+
+/* Lies over the plan, but clicks go through it. */
+.notice {
+	position: absolute;
+	bottom: 16px;
+	left: 50%;
+	transform: translateX(-50%);
+	width: max-content;
+	max-width: calc(100% - 32px);
+	margin: 0;
+	padding: 8px 14px;
+	border-radius: 6px;
+	background: #0f172a;
+	color: #fff;
+	pointer-events: none;
+}
+
+.notice:empty {
+	display: none;
+}
+
+.buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.field {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin: 6px 0;
+}
+
+.field input {
+	width: 80px;
+	padding: 4px 6px;
+	font: inherit;
+}
+
+/* A field without a unit holds a name. */
+.field input[inputmode='text'] {
+	width: 190px;
+}
+
+.hint {
+	font-size: 13px;
+	color: #52606d;
+}
+
+.problems {
+	color: #b42318;
 }
 
 @media (max-width: 700px) {
@@ -173,5 +259,15 @@ select {
 
 	.plan {
 		flex: 1.5;
+	}
+
+	/* Small enough for one row on a phone. */
+	.plan button {
+		padding: 6px 8px;
+		font-size: 13px;
+	}
+
+	.tools {
+		right: 84px;
 	}
 }

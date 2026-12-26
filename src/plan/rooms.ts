@@ -22,7 +22,7 @@ export interface Passage {
 }
 
 /** Smaller spaces are shafts and pipe boxes. In square metres. */
-const MIN_ROOM = 1;
+export const MIN_ROOM = 1;
 /** Without a name, a room beside the apartment is only taken for a closet of it up to this size. */
 const MAX_CLOSET = 6;
 

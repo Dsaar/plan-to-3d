@@ -3,6 +3,7 @@ import { checkOpenings, findBalconies } from './balconies';
 import type { Segment } from './faces';
 import type { Opening } from './openings';
 import { findOpenings } from './openings';
+import { areaOfShape, enclosedSpaces } from './outline';
 import type { Room } from './rooms';
 import { findRooms } from './rooms';
 import type { Wall } from './walls';
@@ -32,6 +33,17 @@ it('finds the balcony behind a door, and measures it inside the parapet', () => 
 	const { balconies, parapets } = findBalconies(walls, homeIn(walls), parapet, []);
 	expect(balconies.map(({ area }) => area.toFixed(2))).toEqual(['4.50']);
 	expect(parapets).toHaveLength(3);
+});
+
+it('runs a parapet on to the wall it continues, so walls and parapets close the balcony by themselves', () => {
+	const side = [...house([opening(210, 90, 'door')]), wall(55, -10, 55, -60)];
+	// The west side starts 12 cm after the end of that wall.
+	const [west, west2, ...others] = parapet;
+	const short = [west, west2].map((l) => ({ ...l, from: { x: l.from.x, y: -72 } }));
+	const { balconies, parapets } = findBalconies(side, homeIn(side), [...short, ...others], []);
+	expect(balconies).toHaveLength(1);
+	expect(enclosedSpaces([...side, ...parapets]).map((space) => areaOfShape(space)).sort()).toContain(areaOfShape(balconies[0]));
+	expect(parapets.some(({ from, to }) => Math.max(from.y, to.y) === -60)).toBe(true);
 });
 
 it('does not take a beam across the balcony for its edge', () => {

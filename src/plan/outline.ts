@@ -1,4 +1,4 @@
-import { areaD, FillRule, unionD, type PathD } from 'clipper2-ts';
+import { areaD, FillRule, intersectD, unionD, type PathD } from 'clipper2-ts';
 import type { Point } from '../dwg/transform';
 import { contains } from './fills';
 import { crossingAt, isParallel, lengthOf, local, pointOn, type Wall } from './walls';
@@ -54,10 +54,17 @@ export function solidOf(wall: Wall, all: Wall[]): Point[] {
 }
 
 /** Walls whose ends are this close to each other are joined. */
-const JOINT = 5;
+export const JOINT = 5;
 
 export function areaOfShape({ outline, holes }: Shape): number {
 	return Math.abs(areaD(toPath(outline))) - holes.reduce((sum, hole) => sum + Math.abs(areaD(toPath(hole))), 0);
+}
+
+/** The area that two shapes share. */
+export function overlapOf(a: Shape, b: Shape): number {
+	const paths = ({ outline, holes }: Shape) => [outline, ...holes].map(toPath);
+	// EvenOdd leaves the holes empty. In the result they count as negative area.
+	return intersectD(paths(a), paths(b), FillRule.EvenOdd, DECIMALS).reduce((sum, path) => sum + areaD(path), 0);
 }
 
 export function isInside(shape: Shape, p: Point): boolean {

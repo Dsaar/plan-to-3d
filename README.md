@@ -13,6 +13,7 @@ Run the tests with `npm test`.
 2. Unpack every symbol into plain lines and draw the plan, with pan and zoom.
 3. Find the walls: pick the right drawing and unit, then measure each wall's length and thickness.
 4. Find doors, windows, rooms and balconies, and tell the apartment from the rest of the building.
+5. Edit the plan in 2D, with dimensions, undo and redo. The plan is kept in the browser, and the DWG never is.
 
 ## How walls are found
 
@@ -30,3 +31,11 @@ Run the tests with `npm test`.
 3. `src/plan/labels.ts`: reads room names, also when the Hebrew is garbled. Names never decide the shape of a room.
 4. `src/plan/rooms.ts`: measures the rooms to the inner faces of the walls, and picks the ones that belong to the apartment.
 5. `src/plan/balconies.ts`: steps out through each door and looks for a parapet that closes off the space.
+
+## How editing works
+
+1. `src/edit/model.ts`: walls, parapets and openings are the truth. The rooms are worked out from them again after every edit, and keep their names.
+2. `src/edit/joints.ts`: when a wall moves sideways, the walls that meet it get longer or shorter, so corners stay closed.
+3. `src/edit/edits.ts`: every edit takes a model and returns a new one, or says why it cannot. A wall stops before it covers a door or runs into another wall.
+4. `src/edit/history.ts`: undo and redo go through whole models. One drag is one step.
+5. `src/edit/saved.ts`: keeps the plan in the browser's local storage. "Start over" removes it.
