@@ -36,7 +36,7 @@ export function standIn(room: Shape, walls: Wall[]): Viewpoint {
 }
 
 /** The point just inside the room, in front of its widest window or glass door. */
-function widestWindow(room: Shape, walls: Wall[]): Point | null {
+export function widestWindow(room: Shape, walls: Wall[]): Point | null {
 	const windows = walls.flatMap((wall) => wall.openings.filter(hasPane).flatMap((opening) =>
 		([1, -1] as const).map((side) => ({ width: opening.width, p: besideOpening(wall, opening, side) }))));
 	const own = windows.filter(({ p }) => isInside(room, p)).sort((a, b) => b.width - a.width);

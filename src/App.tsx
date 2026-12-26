@@ -9,7 +9,7 @@ import { Selected } from './panel/Selected';
 import type { Choices, Plan } from './plan/recognise';
 import { UNITS } from './plan/units';
 import { local } from './plan/walls';
-import { CEILING, OPENING_HEIGHTS, PARAPET } from './space/heights';
+import { CAP, CEILING, OPENING_HEIGHTS, PARAPET, SLIDING } from './space/heights'; 
 import type { Picked } from './space/stage';
 import { gripOf } from './view/draw';
 import { pickAt, type Selection } from './view/pick';
@@ -333,7 +333,12 @@ function Warnings({ model, read }: { model: Model; read: string[] }) {
       <p>
         A floor plan does not say how high things are. The ceiling is at {inMetres(CEILING)} m, as given for this project. These heights are
         our own defaults: doors {inMetres(OPENING_HEIGHTS.door.top)} m, windows from {inMetres(OPENING_HEIGHTS.window.bottom)} to{' '}
-        {inMetres(OPENING_HEIGHTS.window.top)} m, parapets {inMetres(PARAPET)} m.
+        {inMetres(OPENING_HEIGHTS.window.top)} m, parapets {inMetres(PARAPET)} m plus {CAP} cm of stone on top.
+      </p>
+      <p>
+        Some things in 3D are only decoration, because the plan does not give them: colours, floors, frames, sills, skirting boards,
+        door handles and where the sun stands. A door of {inMetres(SLIDING)} m or wider is shown as a sliding glass door. That is a guess
+        from its width.
       </p>
       {open.length + mixed.length > 0 && (
         <ul className="problems">

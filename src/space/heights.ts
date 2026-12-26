@@ -12,6 +12,8 @@ export const PARAPET = 105;
 export const SLAB = 25;
 /** The plate lies this much below the floors. At the same height, the graphics card would mix the two up. */
 export const SLAB_GAP = 1;
+/** Stone on top of a parapet. It has the same outline as the parapet. */
+export const CAP = 3;
 /** How high a standing person's eyes are. */
 export const EYE = 160;
 
@@ -21,3 +23,6 @@ export const OPENING_HEIGHTS: Record<Opening['kind'], { bottom: number; top: num
 	passage: { bottom: 0, top: 220 },
 	window: { bottom: 100, top: 220 },
 };
+
+/** A door of at least this width, in cm, does not swing. We show it as a sliding glass door. */
+export const SLIDING = 150;

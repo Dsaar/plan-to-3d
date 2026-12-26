@@ -76,3 +76,11 @@ function reverse(text: string): string {
 function tidy(text: string): string {
 	return text.replace(/\s+/g, ' ').trim();
 }
+
+const WET = /רחצה|מקלח|אמבט|שירותים|כביסה|\b(bath ?(room)?|shower|toilet|w\.?c|laundry)\b/i;
+const DRY = /שינה|מטבח|מגורים|סלון|אוכל|\b(bed ?(room)?|kitchen|living|lounge|dining)\b/i;
+
+/** Only used to choose between a wooden and a tiled floor. An open-plan space with several names stays wood. */
+export function isWetRoom(name: string | null): boolean {
+	return name !== null && WET.test(name) && !DRY.test(name);
+}

@@ -1,10 +1,10 @@
 import { Mesh, Raycaster, Vector3, type BufferGeometry } from 'three';
 import { describe, expect, it } from 'vitest';
 import { addOpening, changeRoom, moveWall, removeWall, setThickness } from '../edit/edits';
-import { allWalls, startModel, type EditWall, type Model } from '../edit/model';
+import { allWalls, type EditWall, type Model } from '../edit/model';
 import { mergeShapes, pointsInside, solidOf } from '../plan/outline';
-import { findRooms } from '../plan/rooms';
 import { lengthOf, local, pointOn, type Wall } from '../plan/walls';
+import { flat, ORIGIN, points, range } from './flat.sample';
 import { CEILING, OPENING_HEIGHTS, PARAPET } from './heights';
 import { elementHit, geometryOf, meshesOf, toPlan, toSpace } from './meshes';
 import { highlightOf, solidsOf } from './solids';
@@ -13,40 +13,6 @@ import { highlightOf, solidsOf } from './solids';
  * These tests measure the finished 3D triangles, turn the result back into plan
  * coordinates and compare it with the model that the 2D view draws.
  */
-
-/** Far from zero, like a real drawing. */
-const ORIGIN = { x: -3500, y: -2500 };
-
-const opening = (at: number, width: number, kind: 'door' | 'window' | 'passage'): Wall['openings'][0] =>
-	({ at, width, kind, hasGlass: kind === 'window', sure: true });
-
-/** Two rooms side by side, and a balcony with parapets below the left one. `turn` rotates the whole flat. */
-function flat(turn = 0): Model {
-	const at = (x: number, y: number) =>
-		({ x: ORIGIN.x + x * Math.cos(turn) - y * Math.sin(turn), y: ORIGIN.y + x * Math.sin(turn) + y * Math.cos(turn) });
-	const wall = (x1: number, y1: number, x2: number, y2: number, thickness: number, openings: Wall['openings'] = []): Wall =>
-		({ from: at(x1, y1), to: at(x2, y2), thickness, sure: true, openings, home: true });
-	const walls = [
-		wall(0, 0, 720, 0, 20, [opening(150, 180, 'door'), opening(600, 100, 'window')]),
-		wall(720, 0, 720, 320, 30), wall(720, 320, 0, 320, 20), wall(0, 320, 0, 0, 20),
-		wall(420, 0, 420, 320, 10, [opening(100, 80, 'door'), opening(230, 90, 'passage')]),
-	];
-	const parapets = [wall(0, 0, 0, -200, 15), wall(0, -200, 420, -200, 15), wall(420, -200, 420, 0, 15)];
-	const rooms = findRooms([...walls, ...parapets], []).map((room) => ({ ...room, home: true }));
-	const model = startModel({ walls, parapets, rooms });
-	const balcony = model.rooms.find(({ outline }) => outline.some((p) => local(walls[0], p).across < -20))!;
-	balcony.kind = 'balcony';
-	return model;
-}
-
-/** Every corner of every triangle, back in cm on the plan. */
-function points(geometry: BufferGeometry) {
-	const position = geometry.getAttribute('position');
-	return Array.from({ length: position.count }, (_, i) => {
-		const p = new Vector3().fromBufferAttribute(position, i);
-		return { ...toPlan(p, ORIGIN), height: p.y * 100 };
-	});
-}
 
 function volume(geometry: BufferGeometry): number {
 	const position = geometry.getAttribute('position');
@@ -69,10 +35,8 @@ function floorArea(geometry: BufferGeometry): number {
 	return sum / 10_000;
 }
 
-function range(values: number[]): [number, number] {
-	return [Math.min(...values), Math.max(...values)];
-}
-
+/** What a wall itself is made of. The stone on a parapet and the skirting boards are extras on top of the plan. */
+const WALLS = ['wall', 'otherWall', 'unsureWall', 'parapet'];
 const meshesIn = (model: Model) => meshesOf(solidsOf(model), ORIGIN).children as Mesh[];
 
 function expectSame(model: Model) {
@@ -83,7 +47,7 @@ function expectSame(model: Model) {
 
 	for (const wall of all) {
 		const isParapet = model.parapets.includes(wall);
-		const [mesh, ...more] = partsOf(wall.id, ['wall', 'otherWall', 'unsureWall', 'parapet']);
+		const [mesh, ...more] = partsOf(wall.id, WALLS);
 		expect(more).toEqual([]);
 		// The shape that the 2D plan highlights: the centre line by the thickness.
 		const marked = points(geometryOf(highlightOf(model, { kind: 'wall', id: wall.id }), ORIGIN));
@@ -99,7 +63,7 @@ function expectSame(model: Model) {
 		for (const o of wall.openings) expect(holeIn(meshes, wall, o)).toEqual(expected(o));
 	}
 	for (const room of model.rooms) {
-		const floors = partsOf(room.id, ['floor', 'balconyFloor', 'otherFloor', 'openFloor']);
+		const floors = partsOf(room.id, ['floor', 'tileFloor', 'balconyFloor', 'otherFloor', 'openFloor']);
 		expect(floors).toHaveLength(1);
 		expect(floorArea(floors[0].geometry)).toBeCloseTo(room.area, 3);
 	}
@@ -109,7 +73,7 @@ function expectSame(model: Model) {
 	const holes = model.walls.flatMap(({ thickness, openings }) => openings.map(({ width, kind }) =>
 		(width * thickness * (OPENING_HEIGHTS[kind].top - OPENING_HEIGHTS[kind].bottom)) / 1e6));
 	const expectedVolume = (ground(model.walls) * CEILING + (ground(all) - ground(model.walls)) * PARAPET) / 100 - holes.reduce((a, b) => a + b, 0);
-	const built = meshes.filter(({ userData }) => userData.element?.kind === 'wall').reduce((sum, { geometry }) => sum + volume(geometry), 0);
+	const built = meshes.filter(({ userData }) => WALLS.includes(userData.look)).reduce((sum, { geometry }) => sum + volume(geometry), 0);
 	expect(built).toBeCloseTo(expectedVolume, 2);
 }
 
@@ -121,7 +85,7 @@ const near = (value: number) => expect.closeTo(value, 1);
 
 /** Finds the edges of a hole the way you would with a tape: from its middle outwards, until something solid is in the way. */
 function holeIn(meshes: Mesh[], wall: Wall, { at, kind }: Wall['openings'][0]) {
-	const solid = meshes.filter(({ userData }) => userData.element?.kind === 'wall' || userData.look === 'floor');
+	const solid = meshes.filter(({ userData }) => WALLS.includes(userData.look) || userData.look === 'floor');
 	const { bottom, top } = OPENING_HEIGHTS[kind];
 	const from = toSpace(pointOn(wall, at), (bottom + top) / 2, ORIGIN);
 	const forward = toSpace(pointOn(wall, at + 100), (bottom + top) / 2, ORIGIN).sub(from).normalize();
@@ -176,8 +140,8 @@ it('has nothing at the same height as a floor, because that flickers on a real g
 	for (const room of model.rooms) {
 		for (const { p } of pointsInside(room)) {
 			const ray = new Raycaster(toSpace(p, 3000, ORIGIN), new Vector3(0, -1, 0));
-			const [floor, ...below] = ray.intersectObjects(building.children);
-			for (const { distance } of below) expect(distance - floor.distance).toBeGreaterThan(0.005);
+			const heights = ray.intersectObjects(building.children).map(({ distance }) => distance);
+			for (let i = 1; i < heights.length; i++) expect(heights[i] - heights[i - 1]).toBeGreaterThan(0.005);
 		}
 	}
 });
@@ -188,7 +152,7 @@ describe('what the 3D view shows', () => {
 	it('puts a ceiling over a room, but not over a balcony', () => {
 		const model = flat();
 		const [room, balcony] = (['room', 'balcony'] as const).map((kind) => model.rooms.find((r) => r.kind === kind)!);
-		expect(looksOf(model, room.id)).toEqual(['floor', 'ceiling']);
+		expect(looksOf(model, room.id)).toEqual(['floor', 'ceiling', 'skirting']);
 		expect(looksOf(model, balcony.id)).toEqual(['balconyFloor']);
 	});
 

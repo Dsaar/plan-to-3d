@@ -1,9 +1,12 @@
 import { allWalls, type EditRoom, type EditWall, type Model } from '../edit/model';
+import { isWetRoom } from '../plan/labels';
 import type { Opening } from '../plan/openings';
 import { mergeShapes, openingShape, solidOf, subtract, type Shape } from '../plan/outline';
 import { cornersOf, lengthOf } from '../plan/walls';
 import type { Selection } from '../view/pick';
-import { CEILING, OPENING_HEIGHTS, PARAPET, SLAB, SLAB_GAP } from './heights';
+import { detailsOf } from './details';
+import { CEILING, OPENING_HEIGHTS, PARAPET, SLAB, SLAB_GAP, SLIDING } from './heights';
+
 /*
  * The model as solid pieces, still in the coordinates of the plan and in cm.
  * Nothing here knows about three.js, so it can be measured in a test.
@@ -20,7 +23,11 @@ export interface Prism {
 export type Look =
 	| 'wall' | 'otherWall' | 'unsureWall' | 'parapet' | 'slab'
 	| 'door' | 'glass'
-	| 'floor' | 'balconyFloor' | 'otherFloor' | 'openFloor' | 'ceiling';
+	| 'floor' | 'tileFloor' | 'balconyFloor' | 'otherFloor' | 'openFloor' | 'ceiling'
+	// Finishing touches. See details.ts.
+	| 'frame' | 'sill' | 'handle' | 'skirting' | 'cap'
+	// Only there while you stand in a room. It keeps out the sun.
+	| 'roof';
 
 /** One piece of the 3D view, and the element of the plan that it shows. */
 export interface Solid {
@@ -30,8 +37,6 @@ export interface Solid {
 	prisms: Prism[];
 }
 
-/** A door this wide does not swing. We show it as a sliding glass door. */
-const SLIDING = 150;
 const LEAF = { door: 4, glass: 2 };
 
 export function hasPane({ kind, width }: Opening): boolean {
@@ -41,7 +46,7 @@ export function hasPane({ kind, width }: Opening): boolean {
 export function solidsOf(model: Model): Solid[] {
 	const walls = wallSolids(model);
 	const floors = floorSolids(model, walls);
-	return [...walls, ...openingSolids(model), ...floors, slabUnder([...walls, ...floors])];
+	return [...walls, ...openingSolids(model), ...floors, ...detailsOf(model, walls), slabUnder([...walls, ...floors]), roofOver(floors, walls)];
 }
 
 /**
@@ -111,16 +116,24 @@ function floorSolids(model: Model, walls: Solid[]): Solid[] {
 	return solids;
 }
 
-function floorLook({ home, mixed, kind }: EditRoom): Look {
+function floorLook({ home, mixed, kind, name }: EditRoom): Look {
 	if (!home) return 'otherFloor';
 	if (mixed) return 'openFloor';
-	return kind === 'balcony' ? 'balconyFloor' : 'floor';
+	if (kind === 'balcony') return 'balconyFloor';
+	return isWetRoom(name) ? 'tileFloor' : 'floor';
 }
 
 /** The floor plate that everything stands on. */
 function slabUnder(solids: Solid[]): Solid {
 	const shapes = solids.flatMap(({ prisms }) => prisms.filter(({ bottom }) => bottom === 0).map(({ shape }) => shape));
 	return { element: null, look: 'slab', prisms: mergeShapes(shapes).map((shape) => ({ shape, bottom: -SLAB, top: -SLAB_GAP })) };
+}
+
+/** A thick plate over all rooms with a ceiling, and over the walls around them. */
+function roofOver(floors: Solid[], walls: Solid[]): Solid {
+	const covered = [...floors.filter(({ look }) => look === 'ceiling'), ...walls.filter(({ look }) => look === 'wall' || look === 'unsureWall')];
+	const shapes = covered.flatMap(({ prisms }) => prisms.filter(({ top }) => top === CEILING).map(({ shape }) => shape));
+	return { element: null, look: 'roof', prisms: mergeShapes(shapes).map((shape) => ({ shape, bottom: CEILING + SLAB_GAP, top: CEILING + SLAB })) };
 }
 
 /** The selected element, with exactly the outline that the 2D plan highlights. */

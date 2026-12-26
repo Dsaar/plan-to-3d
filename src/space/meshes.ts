@@ -1,11 +1,12 @@
 import {
-	BackSide, BufferGeometry, ExtrudeGeometry, Group, Mesh, MeshStandardMaterial, Path, Raycaster, Shape as Outline, ShapeGeometry, Vector2, Vector3,
+	BackSide, BufferGeometry, ExtrudeGeometry, FrontSide, Group, Mesh, MeshStandardMaterial, Path, Raycaster, Shape as Outline, ShapeGeometry, Vector2, Vector3,
 	type Material,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Point } from '../dwg/transform';
 import type { Selection } from '../view/pick';
 import type { Look, Prism, Solid } from './solids';
+import { plaster, tiles, wood, type Surface } from './textures';
 
 /*
  * Solids become three.js meshes here. The plan is in cm with y pointing north.
@@ -22,26 +23,48 @@ export function toPlan({ x, z }: { x: number; z: number }, origin: Point): Point
 	return { x: x * 100 + origin.x, y: -z * 100 + origin.y };
 }
 
-const plain = (colour: string, roughness = 0.9) => new MeshStandardMaterial({ color: colour, roughness });
+// By default the far side of a wall gives the shadow, and then the sun leaks in where a skirting board touches it. So use the near side.
+const plain = (colour: string, roughness = 0.9, metalness = 0) => new MeshStandardMaterial({ color: colour, roughness, metalness, shadowSide: FrontSide });
 
-export const MATERIALS: Record<Look, Material> = {
-	wall: plain('#f4f1ec'),
+export const MATERIALS = {
+	wall: plain('#f4f2ee'),
 	otherWall: plain('#c3c9d0'),
 	// Orange, as on the plan: we are not sure that this is a wall.
 	unsureWall: plain('#f0b45c'),
-	parapet: plain('#dcd8d0'),
-	// Pushed back a little, so the floors that lie on it always win.
+	parapet: plain('#e6e1d8'),
 	slab: plain('#b9b4ab', 1),
-	door: plain('#a9794f', 0.6),
-	glass: new MeshStandardMaterial({ color: '#a9cfe0', roughness: 0.05, transparent: true, opacity: 0.35, depthWrite: false }),
-	floor: plain('#c9a27a', 0.6),
-	balconyFloor: plain('#b8b2a7', 0.8),
+	roof: plain('#b9b4ab', 1),
+	door: plain('#d8cfc2', 0.5),
+	glass: new MeshStandardMaterial({ color: '#bcd6dd', roughness: 0.03, transparent: true, opacity: 0.16, depthWrite: false }),
+	floor: plain('#ccb395', 0.5),
+	tileFloor: plain('#d9d5cd', 0.35),
+	balconyFloor: plain('#c4bcae', 0.8),
 	otherFloor: plain('#cfd4da'),
 	// Pink, as on the plan: an edit opened this room.
 	openFloor: plain('#f2a59b'),
 	// Only visible from below, so you can look into the rooms from above.
-	ceiling: new MeshStandardMaterial({ color: '#ffffff', roughness: 1, side: BackSide }),
-};
+	ceiling: new MeshStandardMaterial({ color: '#fbfaf7', roughness: 1, side: BackSide }),
+	frame: plain('#4a4d50', 0.4, 0.3),
+	sill: plain('#d6d1c7', 0.4),
+	handle: plain('#9a9b9c', 0.35),
+	skirting: plain('#f7f5f1', 0.5),
+	cap: plain('#cfc8bb', 0.7),
+} satisfies Record<Look, Material>;
+
+let isDressed = false;
+
+/** Gives the materials their textures. Separate, because drawing them needs a browser, and the tests have none. */
+export function dressMaterials() {
+	if (isDressed) return;
+	isDressed = true;
+	const [oak, stone, paint] = [wood(), tiles(), plaster()];
+	const dress = (looks: (keyof typeof MATERIALS)[], { map, bump }: Surface, bumpScale: number) => {
+		for (const look of looks) Object.assign(MATERIALS[look], { map: map ?? null, bumpMap: bump, bumpScale });
+	};
+	dress(['floor'], oak, 1);
+	dress(['tileFloor', 'balconyFloor'], stone, 1);
+	dress(['wall', 'parapet', 'ceiling'], paint, 0.4);
+}
 
 /** One mesh for each solid. It remembers which element of the plan it shows. */
 export function meshesOf(solids: Solid[], origin: Point): Group {
@@ -50,6 +73,9 @@ export function meshesOf(solids: Solid[], origin: Point): Group {
 		if (prisms.length === 0) continue;
 		const mesh = new Mesh(geometryOf(prisms, origin), MATERIALS[look]);
 		mesh.userData = { element, look };
+		// Light goes through glass. Floors and ceilings are too thin to give a shadow: the roof and the plate below do that.
+		mesh.castShadow = look !== 'glass' && prisms.some(({ bottom, top }) => top > bottom);
+		mesh.receiveShadow = look !== 'glass';
 		group.add(mesh);
 	}
 	return group;

@@ -11,6 +11,8 @@ export default defineConfig({
       '@node-projects/acad-ts',
       'three',
       'three/addons/controls/OrbitControls.js',
+      'three/addons/lighting/LightProbeGridWebGL.js',
+      'three/addons/objects/Reflector.js',
       'three/addons/renderers/CSS2DRenderer.js',
       'three/addons/utils/BufferGeometryUtils.js',
     ],

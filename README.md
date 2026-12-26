@@ -14,6 +14,8 @@ Run the tests with `npm test`.
 3. Find the walls: pick the right drawing and unit, then measure each wall's length and thickness.
 4. Find doors, windows, rooms and balconies, and tell the apartment from the rest of the building.
 5. Edit the plan in 2D, with dimensions, undo and redo. The plan is kept in the browser, and the DWG never is.
+6. Show the same model in 3D: orbit, from above, or standing in a room. Selecting in one view highlights in the other.
+7. Realistic light and materials: sun and shadows, daylight that bounces through the rooms, wood and tiles, frames and skirting boards.
 
 ## How walls are found
 
@@ -31,7 +33,6 @@ Run the tests with `npm test`.
 3. `src/plan/labels.ts`: reads room names, also when the Hebrew is garbled. Names never decide the shape of a room.
 4. `src/plan/rooms.ts`: measures the rooms to the inner faces of the walls, and picks the ones that belong to the apartment.
 5. `src/plan/balconies.ts`: steps out through each door and looks for a parapet that closes off the space.
-6. Show the same model in 3D: orbit, from above, or standing in a room. Selecting in one view highlights in the other.
 
 ## How editing works
 
@@ -49,4 +50,15 @@ Run the tests with `npm test`.
 3. `src/space/meshes.ts`: turns the pieces into three.js meshes, in metres. The only place where coordinates are converted.
 4. `src/space/viewpoint.ts`: picks a good place to stand in a room.
 5. `src/space/stage.ts`: scene, light, camera and clicks. It builds the geometry again after every edit and only draws when something changed.
-6. `src/space/match.test.ts`: measures the finished 3D triangles and compares them with the plan.
+6. `src/space/details.ts`: frames, sills, door handles and skirting boards, worked out from the same model. A frame always lies inside its opening.
+7. `src/space/textures.ts`, `sky.ts`, `shine.ts`: wood, tiles, plaster, sky and the soft reflection on the floor. All drawn in code, so there is nothing to download.
+8. `src/space/match.test.ts`: measures the finished 3D triangles and compares them with the plan.
+
+## How the light works
+
+The sun is a normal light with one shadow map, drawn again only when something moved. The soft light, which bounces from wall to wall, is calculated once after an edit:
+
+1. `src/light/tiles.ts`: the building as a map of 5 cm tiles, and a function that follows a ray of light through it.
+2. `src/light/bake.ts`: looks around from points in the air every 25 cm, and notes how much light arrives there from each side.
+3. `src/light/worker.ts`: runs that in the background, so the page keeps responding.
+4. `src/light/daylight.ts`: hands the result to three.js as a light probe grid. During a drag, the last result stays in use.

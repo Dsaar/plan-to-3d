@@ -1,21 +1,24 @@
 import {
-	Color, DirectionalLight, Group, HemisphereLight, Mesh, MeshBasicMaterial, MOUSE, PerspectiveCamera, Raycaster, Scene, TOUCH,
-	Vector2, WebGLRenderer,
+	AgXToneMapping, CircleGeometry, Color, DirectionalLight, Group, Mesh, MeshBasicMaterial, MOUSE, NeutralToneMapping, PCFShadowMap,
+	PerspectiveCamera, PMREMGenerator, Raycaster, Scene, ShadowMaterial, TOUCH, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import type { Point } from '../dwg/transform';
 import { allWalls, type Model } from '../edit/model';
+import { createDaylight } from '../light/daylight';
 import { isInside } from '../plan/outline';
 import { boundsOf } from '../plan/sheets';
 import { cornersOf } from '../plan/walls';
 import { overlaps, type Box } from '../view/dimensions';
 import { roomTexts } from '../view/draw';
 import type { Selection } from '../view/pick';
-import { CEILING, EYE } from './heights';
-import { elementHit, geometryOf, meshesOf, toPlan, toSpace } from './meshes';
-import { highlightOf, solidsOf } from './solids';
-import { standIn } from './viewpoint';
+import { CEILING, EYE, SLAB } from './heights';
+import { dressMaterials, elementHit, geometryOf, MATERIALS, meshesOf, toPlan, toSpace } from './meshes';
+import { drawSky } from './sky';
+import { createShine, layShine } from './shine';
+import { highlightOf, solidsOf, type Solid } from './solids';
+import { standIn, widestWindow } from './viewpoint';
 
 /** From where we look: around the apartment, straight down on it, or standing in one of its rooms. */
 export type Camera = { kind: 'around' | 'above' } | { kind: 'inside'; roomId: string };
@@ -50,10 +53,18 @@ const FIELD_INSIDE = { across: 80, min: 50, max: 78 };
 /** The buttons lie over the top of the view. Keep this many pixels free there, and the same at the bottom. */
 const BUTTONS = 60;
 
+/** The way to the sun. In a room it stands lower, so it shines in through the windows. The plan does not say where north is, so this is only for show. */
+const SUN = { outside: new Vector3(-0.45, 1, 0.5).normalize(), inside: new Vector3(-0.45, 0.62, 0.66).normalize() };
+const SUN_COLOUR: [number, number, number] = [7, 6.6, 6];
+/** Like an eye, the camera opens up in a dark room. These are its limits. */
+const EXPOSURE = { outside: 0.57, balcony: 0.95, room: 1.7, min: 0.6, max: 22 };
+/** Around the point you stand on, in metres. A smaller area gives sharper shadows. */
+const SHADOWS_INSIDE = 9;
+
 // The selected element itself. Pulled forward a little, so it wins from the wall that it covers.
-const HIGHLIGHT = new MeshBasicMaterial({ color: '#2563eb', transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -50 });
+const HIGHLIGHT = new MeshBasicMaterial({ color: '#2563eb', transparent: true, opacity: 0.5, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 });
 // A faint copy that also shows through walls, so you can find it from any side.
-const GHOST = new MeshBasicMaterial({ color: '#2563eb', transparent: true, opacity: 0.18, depthWrite: false, depthTest: false });
+const GHOST = new MeshBasicMaterial({ color: '#2563eb', transparent: true, opacity: 0.18, depthWrite: false, depthTest: false, toneMapped: false });
 
 /**
  * Everything three.js: scene, light, camera and mouse. It gets the model from outside and
@@ -63,6 +74,7 @@ export function createStage(
 	container: HTMLElement, first: Model, onPick: (picked: Picked | null) => void,
 ): Stage {
 	let model = first;
+	let solids: Solid[] = [];
 	let selection: Selection | null = null;
 	let view: Camera = { kind: 'around' };
 	/** What has to be built again before the next frame. A drag can send several models per frame, and only the last one counts. */
@@ -70,6 +82,10 @@ export function createStage(
 	let frame = 0;
 
 	const renderer = new WebGLRenderer({ antialias: true });
+	renderer.shadowMap.enabled = true;
+	renderer.shadowMap.type = PCFShadowMap;
+	// The shadows stay the same while you look around. We ask for new ones when something moved.
+	renderer.shadowMap.autoUpdate = false;
 	const labels = new CSS2DRenderer();
 	labels.domElement.className = 'labels';
 	container.append(renderer.domElement, labels.domElement);
@@ -83,14 +99,32 @@ export function createStage(
 	/** Everything stands within this many metres of the middle, also after moving some walls. */
 	const reach = Math.max(...allWalls(first).flatMap(cornersOf).map((corner) => toSpace(corner, CEILING, origin).length())) + 5;
 	const scene = new Scene();
-	scene.background = new Color('#dde7ee');
-	const sun = new DirectionalLight('#fff4e0', 2.2);
-	sun.position.set(-6, 10, 8);
-	scene.add(new HemisphereLight('#ffffff', '#ddd2c4', 2.2), sun);
+	const sky = drawSky();
+	const backdrop = new Color('#e4e9ec');
+	const sun = new DirectionalLight();
+	sun.color.setRGB(...SUN_COLOUR);
+	sun.castShadow = true;
+	sun.shadow.mapSize.set(2048, 2048);
+	// Without these, a wall gives a striped shadow on itself.
+	sun.shadow.normalBias = 0.04;
+	sun.shadow.bias = -0.0004;
+	const ground = new Mesh(new CircleGeometry(reach * 2, 48).rotateX(-Math.PI / 2), new ShadowMaterial({ opacity: 0.22 }));
+	ground.position.y = -SLAB / 100;
+	ground.receiveShadow = true;
+	scene.add(sun, sun.target, ground);
+
+	dressMaterials();
+	const generator = new PMREMGenerator(renderer);
+	const reflections = generator.fromEquirectangular(sky).texture;
+	generator.dispose();
+	const shiny = [MATERIALS.glass, MATERIALS.frame];
+	for (const material of shiny) material.envMap = reflections;
+	const daylight = createDaylight(scene, origin, redraw);
 	let building = new Group();
+	const shine = createShine();
 	let highlight = new Group();
 	let names = new Group();
-	scene.add(building, highlight, names);
+	scene.add(building, shine, highlight, names);
 
 	const camera = new PerspectiveCamera();
 	const controls = new OrbitControls(camera, renderer.domElement);
@@ -108,16 +142,34 @@ export function createStage(
 		// Hidden, for example because a phone shows the 2D plan.
 		if (width === 0 || height === 0) return;
 		if (stale.model) {
-			replace(building, (building = meshesOf(solidsOf(model), origin)));
+			solids = solidsOf(model);
+			replace(building, (building = meshesOf(solids, origin)));
+			layShine(shine, solids, origin);
 			replace(names, (names = namesOf(model, origin)));
 			stepOutOfWall();
 		}
 		if (stale.model || stale.selection) replace(highlight, (highlight = highlightMeshes(model, selection, origin)));
 		if (stale.camera) placeCamera();
-		names.visible = view.kind !== 'inside';
+		const isInside = view.kind === 'inside';
+		names.visible = !isInside;
+		ground.visible = !isInside;
+		// It draws the room a second time, so only where you can see it.
+		shine.visible = isInside && shine.geometry.hasAttribute('position');
+		scene.background = isInside ? sky : backdrop;
+		// Turns the wide range of real light into colours for a screen. In a room, the window is a hundred times
+		// as light as a corner, and AgX keeps some detail in both. Outside, the other one keeps the colours fresh.
+		renderer.toneMapping = isInside ? AgXToneMapping : NeutralToneMapping;
+		// The roof keeps the sun out of the rooms. From outside we leave it off, to look in.
+		building.children.forEach((child) => {
+			if (child.userData.look === 'roof') child.visible = isInside;
+		});
+		if (stale.model || stale.camera) placeSun();
+		if (stale.model) askForLight();
+		daylight.show(isInside ? 'inside' : 'outside');
+		setExposure();
 		// Between the walls of a room, shapes that shine through them are only confusing.
 		highlight.children.forEach((child) => {
-			child.visible = view.kind !== 'inside' || (child as Mesh).material !== GHOST;
+			child.visible = !isInside || (child as Mesh).material !== GHOST;
 		});
 		if (stale.model || stale.camera) measureNames();
 		stale = { model: false, selection: false, camera: false };
@@ -128,6 +180,37 @@ export function createStage(
 		renderer.render(scene, camera);
 		labels.render(scene, camera);
 		hideOverlaps();
+	}
+
+	function placeSun() {
+		const isInside = view.kind === 'inside';
+		const range = isInside ? SHADOWS_INSIDE : reach;
+		sun.target.position.copy(isInside ? camera.position : new Vector3());
+		sun.position.copy(sun.target.position).addScaledVector(isInside ? SUN.inside : SUN.outside, 2 * reach);
+		const lens = sun.shadow.camera;
+		[lens.left, lens.right, lens.bottom, lens.top] = [-range, range, -range, range];
+		[lens.near, lens.far] = [0, 4 * reach];
+		lens.updateProjectionMatrix();
+		renderer.shadowMap.needsUpdate = true;
+	}
+
+	function askForLight() {
+		const rooms = model.rooms.filter(({ home, kind }) => home && kind === 'room')
+			.map((room) => ({ id: room.id, shape: room, hasWindow: widestWindow(room, model.walls) !== null }));
+		const requestFor = ({ x, y, z }: Vector3, hasRoof: boolean) =>
+			({ solids, hasRoof, sun: { x, y: -z, up: y }, sunColour: SUN_COLOUR, rooms });
+		daylight.update({ outside: requestFor(SUN.outside, false), inside: requestFor(SUN.inside, true) });
+	}
+
+	function setExposure() {
+		const brightness = view.kind === 'inside' ? daylight.brightnessOf(view.roomId) : null;
+		// Without a value it is a balcony, or a room whose light is still being calculated.
+		const exposure = brightness === null
+			? EXPOSURE[view.kind === 'inside' ? 'balcony' : 'outside']
+			: Math.min(EXPOSURE.max, Math.max(EXPOSURE.min, EXPOSURE.room / brightness));
+		renderer.toneMappingExposure = exposure;
+		// The reflections are of the sky, and would become far too bright in a dark room.
+		for (const material of shiny) material.envMapIntensity = EXPOSURE.outside / exposure;
 	}
 
 	/**
@@ -202,7 +285,9 @@ export function createStage(
 			if (!room) return;
 			const { at, towards } = standIn(room, room.kind === 'balcony' ? [] : model.walls);
 			camera.position.copy(toSpace(at, EYE, origin));
-			const direction = toSpace(towards, EYE - 15, origin).sub(camera.position).normalize();
+			// In a small room, look down a little, or you only see a piece of wall.
+			const distance = Math.hypot(towards.x - at.x, towards.y - at.y);
+			const direction = toSpace(towards, EYE - 15 - Math.max(0, 350 - distance) * 0.2, origin).sub(camera.position).normalize();
 			controls.target.copy(camera.position).addScaledVector(direction, 0.01);
 		} else {
 			controls.target.set(0, 0, 0);
@@ -307,7 +392,13 @@ export function createStage(
 			cancelAnimationFrame(frame);
 			resize.disconnect();
 			controls.dispose();
+			daylight.dispose();
+			sky.dispose();
+			reflections.dispose();
+			sun.dispose();
 			for (const group of [building, highlight, names]) replace(group, new Group());
+			shine.geometry.dispose();
+			shine.dispose();
 			renderer.dispose();
 			renderer.domElement.remove();
 			labels.domElement.remove();

@@ -1,5 +1,4 @@
-import { areaD, differenceD, FillRule, intersectD, unionD, type PathD } from 'clipper2-ts';
-import type { Point } from '../dwg/transform';
+import { areaD, differenceD, EndType, FillRule, inflatePathsD, intersectD, JoinType, unionD, type PathD } from 'clipper2-ts'; import type { Point } from '../dwg/transform';
 import { contains } from './fills';
 import type { Opening } from './openings';
 import { boundsOf } from './sheets';
@@ -80,6 +79,14 @@ export function subtract(outline: Point[], others: Point[][]): Shape[] {
 export function mergeShapes(shapes: Shape[]): Shape[] {
 	const paths = shapes.flatMap(({ outline, holes }) => [toPath(outline), ...holes.map((hole) => toPath(hole).reverse() as PathD)]);
 	return toShapes(unionD(paths, FillRule.NonZero, DECIMALS));
+}
+
+/** The strip along the inside of all edges of a shape. */
+export function rimOf({ outline, holes }: Shape, width: number): Shape[] {
+	// A hole has to run the other way round, so that it grows while the outline shrinks.
+	const paths = [toPath(outline), ...holes.map((hole) => toPath(hole).reverse() as PathD)];
+	const inner = inflatePathsD(paths, -width, JoinType.Miter, EndType.Polygon, 2, DECIMALS);
+	return toShapes(differenceD(paths, inner, FillRule.NonZero, DECIMALS));
 }
 
 /** Smaller loops, in cm², are only cracks from rounding. */
