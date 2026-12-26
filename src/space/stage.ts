@@ -33,6 +33,13 @@ export interface Stage {
 	dispose(): void;
 }
 
+type Size = Pick<Box, 'width' | 'height'>;
+/** How big a label is with the name, and with only the area. */
+interface LabelSizes {
+	full: Size;
+	short: Size;
+}
+
 /** A press that moves less than this many pixels is a click, not a turn. */
 const CLICK_SLOP = 5;
 /** Field of view from top to bottom, in degrees. A tiny one from far away hardly shows any perspective, like the plan. */
@@ -40,12 +47,13 @@ const FIELD = { around: 45, above: 8 };
 /** Inside a room, what matters is how much you see from left to right. */
 const FIELD_INSIDE = { across: 80, min: 50, max: 78 };
 
-const HIGHLIGHT = [
-	// The selected element itself. Pulled forward a little, so it wins from the wall that it covers.
-	new MeshBasicMaterial({ color: '#2563eb', transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
-	// A faint copy that also shows through walls, so you can find it from any side.
-	new MeshBasicMaterial({ color: '#2563eb', transparent: true, opacity: 0.18, depthWrite: false, depthTest: false }),
-];
+/** The buttons lie over the top of the view. Keep this many pixels free there, and the same at the bottom. */
+const BUTTONS = 60;
+
+// The selected element itself. Pulled forward a little, so it wins from the wall that it covers.
+const HIGHLIGHT = new MeshBasicMaterial({ color: '#2563eb', transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+// A faint copy that also shows through walls, so you can find it from any side.
+const GHOST = new MeshBasicMaterial({ color: '#2563eb', transparent: true, opacity: 0.18, depthWrite: false, depthTest: false });
 
 /**
  * Everything three.js: scene, light, camera and mouse. It gets the model from outside and
@@ -66,7 +74,8 @@ export function createStage(
 	labels.domElement.className = 'labels';
 	container.append(renderer.domElement, labels.domElement);
 
-	const bounds = boundsOf(shownWalls(first).flatMap(cornersOf));
+	const corners = shownWalls(first).flatMap(cornersOf);
+	const bounds = boundsOf(corners);
 	// Stays the same for as long as the plan is open. Otherwise an edit would move the whole apartment.
 	const origin = { x: (bounds.minX + bounds.maxX) / 2, y: (bounds.minY + bounds.maxY) / 2 };
 	const size = { x: (bounds.maxX - bounds.minX) / 100, y: (bounds.maxY - bounds.minY) / 100 };
@@ -104,6 +113,10 @@ export function createStage(
 		if (stale.model || stale.selection) replace(highlight, (highlight = highlightMeshes(model, selection, origin)));
 		if (stale.camera) placeCamera();
 		names.visible = view.kind !== 'inside';
+		// Between the walls of a room, shapes that shine through them are only confusing.
+		highlight.children.forEach((child) => {
+			child.visible = view.kind !== 'inside' || (child as Mesh).material !== GHOST;
+		});
 		if (stale.model || stale.camera) measureNames();
 		stale = { model: false, selection: false, camera: false };
 
@@ -114,25 +127,43 @@ export function createStage(
 		hideOverlaps();
 	}
 
-	/** When two names would lie over each other, only the first stays. Zoom in to see the other one. */
+	/**
+	 * Labels may not lie over each other. First every room gets its area, the biggest room first.
+	 * Then the names are added where there is still space. Zoom in to see the others.
+	 */
 	function hideOverlaps() {
-		const taken: Box[] = [];
-		for (const label of names.children) {
-			const { element, position, userData } = label as CSS2DObject;
+		const rooms = (names.children as CSS2DObject[]).map(({ element, position, userData }) => {
 			const { x, y } = position.clone().project(camera);
-			const box = { x: (x * container.clientWidth) / 2, y: (-y * container.clientHeight) / 2, ...(userData as { width: number; height: number }) };
-			const isFree = !taken.some((other) => overlaps(box, other));
-			element.style.opacity = isFree ? '1' : '0';
-			if (isFree) taken.push(box);
+			const at = { x: (x * container.clientWidth) / 2, y: (-y * container.clientHeight) / 2 };
+			const { full, short } = userData as LabelSizes;
+			return { element, full: { ...at, ...full }, box: { ...at, ...short } };
+		});
+		const shown: typeof rooms = [];
+		for (const room of rooms) {
+			const isFree = !shown.some(({ box }) => overlaps(room.box, box));
+			room.element.style.opacity = isFree ? '1' : '0';
+			if (isFree) shown.push(room);
+		}
+		for (const room of shown) {
+			const isFree = !shown.some((other) => other !== room && overlaps(room.full, other.box));
+			(room.element.firstElementChild as HTMLElement).hidden = !isFree;
+			if (isFree) room.box = room.full;
 		}
 	}
 
-	/** Asking the page for a size is slow, so do it once for each label. */
+	/** Asking the page for a size is slow, so do it once for each label: with the name, and with only the area. */
 	function measureNames() {
 		labels.render(scene, camera);
-		for (const label of names.children) {
-			const { offsetWidth: width, offsetHeight: height } = (label as CSS2DObject).element;
-			label.userData = { width, height };
+		for (const label of names.children as CSS2DObject[]) {
+			const { element } = label;
+			const name = element.firstElementChild as HTMLElement;
+			// A label behind the camera is switched off, and would then have no size.
+			element.style.display = '';
+			const [full, short] = [false, true].map((hidden) => {
+				name.hidden = hidden;
+				return { width: element.offsetWidth, height: element.offsetHeight };
+			});
+			label.userData = { full, short } satisfies LabelSizes;
 		}
 	}
 
@@ -171,17 +202,25 @@ export function createStage(
 			const direction = toSpace(towards, EYE - 15, origin).sub(camera.position).normalize();
 			controls.target.copy(camera.position).addScaledVector(direction, 0.01);
 		} else {
-			const half = Math.tan((camera.fov * Math.PI) / 360);
 			controls.target.set(0, 0, 0);
-			// In both views north is away from you, as on the plan. A little extra leaves room for the buttons.
-			if (above) {
-				camera.position.set(0, (1.15 * Math.max(size.y, size.x / camera.aspect)) / 2 / half, 0.001);
-			} else {
-				// From an angle, make (most of) the circle around the apartment fit. Its corners are usually empty.
-				const radius = Math.hypot(size.x, size.y) / 2;
-				camera.position.set(-0.3, 0.95, 0.7).normalize().multiplyScalar((0.92 * radius) / half / Math.min(1, camera.aspect));
-			}
+			// In both views north is away from you, as on the plan.
+			if (above) camera.position.set(0, 1, 0.00001);
+			else camera.position.set(-0.3, 0.95, 0.7);
+			camera.position.setLength(distanceToFit());
 		}
+	}
+
+	/** How far away the camera has to be to see every wall, when it looks at the middle from where it is now. */
+	function distanceToFit(): number {
+		camera.lookAt(0, 0, 0);
+		const toCamera = camera.quaternion.clone().invert();
+		const upwards = Math.tan((camera.fov * Math.PI) / 360) * Math.max(0.5, 1 - (2 * BUTTONS) / container.clientHeight);
+		const sideways = Math.tan((camera.fov * Math.PI) / 360) * camera.aspect * 0.94;
+		return Math.max(...corners.flatMap((corner) => [0, CEILING].map((height) => {
+			// Seen by the camera: x goes to the right, y goes up and z comes towards it.
+			const { x, y, z } = toSpace(corner, height, origin).applyQuaternion(toCamera);
+			return z + Math.max(Math.abs(x) / sideways, Math.abs(y) / upwards);
+		})));
 	}
 
 	function setField() {
@@ -274,15 +313,14 @@ function shownWalls(model: Model) {
 function highlightMeshes(model: Model, selection: Selection | null, origin: Point): Group {
 	const group = new Group();
 	const prisms = selection ? highlightOf(model, selection) : [];
-	if (prisms.length > 0) group.add(...HIGHLIGHT.map((material) => new Mesh(geometryOf(prisms, origin), material)));
+	if (prisms.length > 0) group.add(...[HIGHLIGHT, GHOST].map((material) => new Mesh(geometryOf(prisms, origin), material)));
 	return group;
 }
 
 /** The names and areas of the rooms, with the same text and in the same place as on the plan. */
 function namesOf(model: Model, origin: Point): Group {
 	const group = new Group();
-	// The narrowest names first, because more of those fit.
-	const texts = roomTexts(model).sort((a, b) => a.lines[0].length - b.lines[0].length);
+	const texts = roomTexts(model).sort((a, b) => b.area - a.area);
 	for (const { at, lines } of texts) {
 		const element = document.createElement('div');
 		element.append(...lines.map((line) => {

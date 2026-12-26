@@ -92,6 +92,7 @@ export function gripOf(model: Model, selection: Selection | null): Grip | null {
 export interface RoomText {
 	at: Point;
 	lines: string[];
+	area: number;
 	/** The walls on both sides of that point, as x in the drawing. The text has to stay between them. */
 	left: number;
 	right: number;
@@ -101,7 +102,7 @@ export function roomTexts({ rooms, lost }: Model): RoomText[] {
 	return [...rooms, ...lost].filter((room) => room.home).map((room) => {
 		const at = centreOf(room);
 		const name = room.name ?? (room.kind === 'balcony' ? 'Balcony' : 'Room');
-		return { at, lines: [name, lost.includes(room) ? 'not closed' : `${room.area.toFixed(2)} m²`], ...spanAt(room, at) };;
+		return { at, lines: [name, lost.includes(room) ? 'not closed' : `${room.area.toFixed(2)} m²`], area: room.area, ...spanAt(room, at) };
 	});
 }
 

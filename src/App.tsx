@@ -193,7 +193,7 @@ export function App() {
             <p>
               <bdi>{opened.fileName}</bdi>{editor.isChanged ? ', with your changes' : ''}.{' '}
               {editor.isSaved ? 'Kept in this browser only.' : 'This browser cannot save it, so a refresh loses it.'}
-              {!drawing && ' This is the plan from your last visit. The DWG itself is not kept, so open it again to see the original lines'}
+              {!drawing && ' This is the plan from your last visit. The DWG itself is not kept, so open it again to see the original lines.'}
             </p>
             <p className="buttons">
               {editor.isChanged && (
