@@ -4,8 +4,8 @@ import type { Point } from '../dwg/transform';
 import { allWalls, type Model } from '../edit/model';
 import { boundsOf } from '../plan/sheets';
 import { cornersOf } from '../plan/walls';
-import { dimensionsOf, drawDimensions, type Box } from './dimensions';
-import { gripOf, planLayers, roomTexts, strokesPath, type Grip } from './draw';
+import { dimensionsOf, drawDimensions, overlaps, type Box } from './dimensions';
+import { gripOf, planLayers, roomTexts, strokesPath, type Grip, type RoomText } from './draw';
 import { pickAt, type Selection } from './pick';
 import { fit, mainBounds, pan, toDrawing, toScreen, zoomAt, type View } from './view';
 
@@ -106,26 +106,11 @@ export function PlanView(props: Props) {
 
 			// Text is drawn in screen pixels, so it stays readable and is not mirrored.
 			context.setTransform(ratio, 0, 0, ratio, 0, 0);
-			context.textAlign = 'center';
-			context.textBaseline = 'alphabetic';
-			context.lineJoin = 'round';
 			const taken: Box[] = [];
-			for (const { at, lines, width: room } of texts) {
-				const p = toScreen(view, at);
-				lines.forEach((line, i) => {
-					context.font = `${i === 0 ? 600 : 400} 13px system-ui, sans-serif`;
-					const textWidth = context.measureText(line).width;
-					if (textWidth > room * view.scale) return;
-					const y = p.y + i * 17 - 2;
-					context.lineWidth = 4;
-					context.strokeStyle = '#ffffffd9';
-					context.strokeText(line, p.x, y);
-					context.fillStyle = '#0f172a';
-					context.fillText(line, p.x, y);
-					taken.push({ x: p.x, y: y - 4, width: textWidth, height: 16 });
-				});
-			}
-			drawDimensions(context, view, dimensions, taken);
+			// The sizes of the selected element come first, so everything else makes way for them.
+			drawDimensions(context, view, dimensions.filter(({ selected }) => selected), taken);
+			drawRoomTexts(context, view, texts, taken);
+			drawDimensions(context, view, dimensions.filter(({ selected }) => !selected), taken);
 			if (grip) drawGrip(context, view, grip);
 		}
 
@@ -253,6 +238,36 @@ export function PlanView(props: Props) {
 			<button type="button" className="show-all" onClick={showAll}>Show all</button>
 		</>
 	);
+}
+
+/** The name and the area of each room. A line that does not fit is left out until you zoom in. */
+function drawRoomTexts(context: CanvasRenderingContext2D, view: View, texts: RoomText[], taken: Box[]) {
+	context.textAlign = 'center';
+	context.textBaseline = 'alphabetic';
+	context.lineJoin = 'round';
+	for (const { at, lines, left, right } of texts) {
+		const p = toScreen(view, at);
+		const [start, end] = [toScreen(view, { x: left, y: at.y }).x, toScreen(view, { x: right, y: at.y }).x];
+		const measured = lines.map((line, i) => {
+			const font = `${i === 0 ? 600 : 400} 13px system-ui, sans-serif`;
+			context.font = font;
+			return { line, font, y: p.y + i * 17 - 2, width: context.measureText(line).width };
+		}).filter(({ width }) => width <= end - start);
+		// Move sideways just far enough to stay off the walls, with all lines still below each other.
+		const half = Math.max(0, ...measured.map(({ width }) => width)) / 2;
+		const x = Math.min(end - half, Math.max(start + half, p.x));
+		for (const { line, font, y, width } of measured) {
+			const box = { x, y: y - 4, width, height: 16 };
+			if (taken.some((other) => overlaps(box, other))) continue;
+			taken.push(box);
+			context.font = font;
+			context.lineWidth = 4;
+			context.strokeStyle = '#ffffffd9';
+			context.strokeText(line, x, y);
+			context.fillStyle = '#0f172a';
+			context.fillText(line, x, y);
+		}
+	}
 }
 
 /** A round handle with an arrow on both sides. */

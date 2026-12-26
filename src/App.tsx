@@ -159,7 +159,7 @@ export function App() {
             <p>
               <bdi>{opened.fileName}</bdi>{editor.isChanged ? ', with your changes' : ''}.{' '}
               {editor.isSaved ? 'Kept in this browser only.' : 'This browser cannot save it, so a refresh loses it.'}
-              {!drawing && ' To see the original lines again, open the DWG again.'}
+              {!drawing && ' This is the plan from your last visit. The DWG itself is not kept, so open it again to see the original lines'}
             </p>
             <p className="buttons">
               {editor.isChanged && (
@@ -245,8 +245,8 @@ interface RoomsProps {
 
 function Rooms({ model, selection, onSelect }: RoomsProps) {
   const own = model.rooms.filter((room) => room.home);
-  const total = own.filter(({ kind }) => kind === 'room').reduce((sum, { area }) => sum + area, 0);
-  if (own.length === 0) return null;
+  const closed = own.filter((room) => !room.mixed);
+  const total = closed.filter(({ kind }) => kind === 'room').reduce((sum, { area }) => sum + area, 0);  if (own.length === 0) return null;
   return (
     <section>
       <h2>Rooms</h2>
@@ -264,7 +264,8 @@ function Rooms({ model, selection, onSelect }: RoomsProps) {
         ))}
       </ul>
       <p>
-        Rooms together: {total.toFixed(2)} m², without balconies. Areas are measured to the inner faces of the walls.
+        Rooms together: {total.toFixed(2)} m², without balconies{closed.length < own.length ? ' and without the pink spaces' : ''}.
+        Areas are measured to the inner faces of the walls.
       </p>
     </section>
   );

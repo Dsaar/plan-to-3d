@@ -2,7 +2,7 @@ import type { Stroke } from '../dwg/flatten';
 import type { Point } from '../dwg/transform';
 import { allWalls, findOpening, findWall, type Model } from '../edit/model';
 import type { Opening } from '../plan/openings';
-import { centreOf, solidOf, widthAt } from '../plan/outline';
+import { centreOf, solidOf, spanAt } from '../plan/outline'; 
 import { cornersOf, lengthOf, pointOn, type Wall } from '../plan/walls';
 import type { Selection } from './pick';
 
@@ -97,15 +97,16 @@ function openingShape(wall: Wall, { at, width }: Opening, depth: number): Point[
 export interface RoomText {
 	at: Point;
 	lines: string[];
-	/** How wide the room is there, in cm. Text that does not fit is left out until you zoom in. */
-	width: number;
+	/** The walls on both sides of that point, as x in the drawing. The text has to stay between them. */
+	left: number;
+	right: number;
 }
 
 export function roomTexts({ rooms, lost }: Model): RoomText[] {
 	return [...rooms, ...lost].filter((room) => room.home).map((room) => {
 		const at = centreOf(room);
 		const name = room.name ?? (room.kind === 'balcony' ? 'Balcony' : 'Room');
-		return { at, lines: [name, lost.includes(room) ? 'not closed' : `${room.area.toFixed(2)} m²`], width: widthAt(room, at) };
+		return { at, lines: [name, lost.includes(room) ? 'not closed' : `${room.area.toFixed(2)} m²`], ...spanAt(room, at) };;
 	});
 }
 

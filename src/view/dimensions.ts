@@ -79,6 +79,9 @@ export interface Box {
 
 const COLOURS = { wall: '#475569', opening: '#9a3412', selected: '#1d4ed8' };
 const TICK = 4;
+/** Sizes that do not fit beside each other go in rows, this many pixels apart. */
+const ROW = 18;
+const ROWS = 6;
 
 /** Draws in screen pixels, so the text stays readable at every zoom level. Skips what does not fit. */
 export function drawDimensions(context: CanvasRenderingContext2D, view: View, dimensions: Dimension[], taken: Box[]) {
@@ -93,17 +96,20 @@ export function drawDimensions(context: CanvasRenderingContext2D, view: View, di
 
 		// The screen has y pointing down, so the direction flips.
 		const away = { x: out.x, y: -out.y };
-		const offset = selected ? 16 : 9;
 		const at = (p: Point, distance: number) => ({ x: p.x + away.x * distance, y: p.y + away.y * distance });
-		const middle = at({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, offset + 9);
 		const angle = Math.atan2(b.y - a.y, b.x - a.x);
-		const box = {
-			...middle,
+		const boxAt = (distance: number): Box => ({
+			...at({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, distance + 9),
 			width: Math.abs(Math.cos(angle)) * textWidth + Math.abs(Math.sin(angle)) * 13 + 4,
 			height: Math.abs(Math.sin(angle)) * textWidth + Math.abs(Math.cos(angle)) * 13 + 4,
-		};
-		if (!selected && taken.some((other) => overlaps(box, other))) continue;
-		taken.push(box);
+		});
+		const isTaken = (distance: number) => taken.some((other) => overlaps(boxAt(distance), other));
+		let offset = selected ? 16 : 9;
+		// What is selected always shows its sizes, so those move further out until there is space.
+		for (let row = 1; selected && row < ROWS && isTaken(offset); row++) offset += ROW;
+		if (!selected && isTaken(offset)) continue;
+		const middle = boxAt(offset);
+		taken.push(middle);
 
 		const colour = selected ? COLOURS.selected : COLOURS[kind];
 		context.strokeStyle = colour;

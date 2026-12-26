@@ -35,9 +35,10 @@ export function moveWall(model: Model, id: string, by: number): Edited {
 
 	let { after, problem } = attempt(by);
 	if (problem) {
-		// Halve the distance again and again, to end up against the obstacle.
+		// Halve the distance again and again, to end up against the obstacle. Much finer than
+		// the 0.01 cm that shapes are rounded to, so no slit is left between the two.
 		let [free, blocked] = [0, by];
-		while (Math.abs(blocked - free) > 0.1) {
+		while (Math.abs(blocked - free) > 0.001) {
 			const middle = (free + blocked) / 2;
 			const next = attempt(middle);
 			if (next.problem) [blocked, problem] = [middle, next.problem];

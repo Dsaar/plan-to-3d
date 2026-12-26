@@ -90,8 +90,8 @@ export function centreOf(shape: Shape): Point {
 }
 
 /** How wide the shape is at a point inside it, measured horizontally. */
-export function widthAt(shape: Shape, p: Point): number {
-	let [left, right] = [-Infinity, Infinity];
+export function spanAt(shape: Shape, p: Point): { left: number; right: number } {
+		let [left, right] = [-Infinity, Infinity];
 	for (const loop of [shape.outline, ...shape.holes]) {
 		loop.forEach((a, i) => {
 			const b = loop[(i + 1) % loop.length];
@@ -101,7 +101,7 @@ export function widthAt(shape: Shape, p: Point): number {
 			else right = Math.min(right, x);
 		});
 	}
-	return right - left;
+	return { left, right };
 }
 
 function distanceToEdge(loop: Point[], p: Point): number {
