@@ -1,3 +1,6 @@
+/** How we count a symbol that is only a link to another file. Kept here, because the page may not load the DWG reader itself. */
+export const LINKED_DRAWING = 'linked drawing';
+
 export interface Point {
 	x: number;
 	y: number;

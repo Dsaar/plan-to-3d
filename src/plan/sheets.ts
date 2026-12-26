@@ -12,6 +12,7 @@ export interface Sheet {
 
 /** Drawings with more empty space than this between them (in cm) are separate. */
 const GAP = 100;
+const MAX_LINE = 100_000;
 
 /** Splits the file into separate drawings, best candidate for the plan first. Coordinates are in cm. */
 export function findSheets(strokes: Stroke[], doorsAt: Point[]): Sheet[] {
@@ -21,6 +22,11 @@ export function findSheets(strokes: Stroke[], doorsAt: Point[]): Sheet[] {
 	for (const { points } of strokes) {
 		for (let i = 1; i < points.length; i++) {
 			const [a, b] = [points[i - 1], points[i]];
+			// A stray line of more than a kilometre would take forever, and joins everything it passes.
+			if (Math.hypot(b.x - a.x, b.y - a.y) > MAX_LINE) {
+				cells.set(key(a.x, a.y), -1);
+				continue;
+			}
 			const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / (GAP / 2)));
 			for (let s = 0; s <= steps; s++) {
 				cells.set(key(a.x + ((b.x - a.x) * s) / steps, a.y + ((b.y - a.y) * s) / steps), -1);

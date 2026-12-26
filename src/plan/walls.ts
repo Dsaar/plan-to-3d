@@ -1,5 +1,6 @@
 import type { Point } from '../dwg/transform';
 import { holds, MAX_LINING, toBoxes, TOUCH, type Box } from './boxes';
+import { isDoorLeaf, type DoorSwing } from './doorSwings';
 import { fromFrame, groupByDirection, toFrame, type Direction, type Face, type Segment } from './faces';
 import { isWallFill, withoutPipes, type FillArea } from './fills';
 import type { Opening } from './openings';
@@ -48,6 +49,10 @@ export function isParallel(a: Wall, b: Wall): boolean {
 	return Math.abs(sineBetween(a, b)) < 0.01;
 }
 
+export function isSquareTo(a: Wall, b: Wall): boolean {
+	return Math.abs(sineBetween(a, b)) > 0.9999;
+}
+
 /** Where the centre line of `other` crosses ours. Null = they run nearly the same way. */
 export function crossingAt(wall: Wall, other: Wall): { along: number; missedBy: number; half: number } | null {
 	const sine = Math.abs(sineBetween(wall, other));
@@ -92,6 +97,12 @@ const MIN_LINE = 4;
 /** Limits for a wall found on a layer that normally holds something else. */
 const MIN_STRAY = 60;
 const MAX_STRAY = 25;
+/** How far a door's hinge can be from the wall it hangs on. */
+const DOOR_FRAME = 15;
+/** What a layer without any door still counts for, compared to one with all of them. */
+const NO_DOORS = 0.03;
+/** On a layer that holds only walls, nearly every line has a partner. */
+const WELL_PAIRED = 0.8;
 const MIN_OPENING = 50;
 const MAX_OPENING = 250;
 /** The share of a layer's lines that must lie on walls before we trust the layer. */
@@ -101,7 +112,8 @@ const HATCH_EDGE = '\u0000hatch';
 /** Hatched walls are a good start when they are at least this much of what the best layer has. */
 const ENOUGH_HATCHED = 0.5;
 
-export function findWalls(segments: Segment[], fills: FillArea[]): Wall[] {
+export function findWalls(drawn: Segment[], fills: FillArea[], swings: DoorSwing[] = []): Wall[] {
+	const segments = drawn.filter(({ from, to }) => !isDoorLeaf(from, to, swings));
 	const wallFills = fills.filter(isWallFill).map(withoutPipes);
 	const lines = [...segments, ...wallFills.flatMap(outline)];
 	const directions = groupByDirection(lines, MIN_LINE);
@@ -118,8 +130,17 @@ export function findWalls(segments: Segment[], fills: FillArea[]): Wall[] {
 	// the architect hatches few or none, the layer whose lines look most like walls.
 	const everything = sweep();
 	const hatched = everything.filter((strip) => strip.filled);
-	const paired = mostWallLikeLayer(directions, everything.filter(isBare));
-	let walls = totalLength(hatched) >= ENOUGH_HATCHED * totalLength(paired) ? hatched : paired;
+	const paired = mostWallLikeLayers(directions, everything.filter(isBare), swings);
+	// The fence around a plot can be hatched too. No door hangs in it, and no wall runs into it.
+	const isFence = swings.length > 0 && doorsOn(hatched, directions, swings) === 0 && !paired.some((strip) =>
+		[strip.start - TOUCH, strip.end + TOUCH].some((along) => {
+			const p = fromFrame(along, (strip.low + strip.high) / 2, angles[strip.direction]);
+			return hatched.some((other) => {
+				const at = toFrame(p, angles[other.direction]);
+				return at.across > other.low - 1 && at.across < other.high + 1 && at.along > other.start && at.along < other.end;
+			});
+		}));
+	let walls = !isFence && totalLength(hatched) >= ENOUGH_HATCHED * totalLength(paired) ? hatched : paired;
 
 	// These walls show which layers this architect draws walls on. Looking again
 	// at only those layers removes the furniture and the wiring, and finds more
@@ -140,7 +161,7 @@ export function findWalls(segments: Segment[], fills: FillArea[]): Wall[] {
 	walls = walls.filter((strip) => !isLooseEnd(strip, walls, angles, segments));
 
 	const found = toBoxes(walls, angles);
-	const strays = findStrays(everything.filter(isBare), found, angles, segments);
+	const strays = findStrays(everything.filter(isBare), found, angles, segments, swings);
 	const boxes = toBoxes([...walls, ...strays], angles)
 		.map((box) => ({ ...box, sure: box.sure && !strays.some((strip) => isPartOf(strip, box)) }));
 	return toWalls(boxes, angles);
@@ -164,10 +185,10 @@ export function toWalls(boxes: Box[], angles: number[]): Wall[] {
 
 /**
  * Walls drawn on the wrong layer. They look like a wall and run from one wall
- * to another, perhaps with a door on the way. A shelf in an alcove does that
+ * or door to another, perhaps with a door on the way. A shelf in an alcove does that
  * too, so we show them and say we are not sure.
  */
-function findStrays(bare: Strip[], walls: Box[], angles: number[], segments: Segment[]): Strip[] {
+function findStrays(bare: Strip[], walls: Box[], angles: number[], segments: Segment[], swings: DoorSwing[]): Strip[] {
 	const candidates = bare.filter((strip) =>
 		strip.end - strip.start >= MIN_STRAY && widthOf(strip) <= MAX_STRAY &&
 		!walls.some((wall) => wall.direction === strip.direction &&
@@ -175,9 +196,11 @@ function findStrays(bare: Strip[], walls: Box[], angles: number[], segments: Seg
 			wall.low < strip.high + MAX_LINING && wall.high > strip.low - MAX_LINING) &&
 		!isCrossed(strip, angles[strip.direction], segments));
 
+	const jambs = swings.flatMap(({ hinge, closed }) => [hinge, ...closed]);
 	const meetsWall = (strip: Strip, along: number) => {
 		const angle = angles[strip.direction];
 		const p = fromFrame(along, (strip.low + strip.high) / 2, angle);
+		if (jambs.some((jamb) => Math.hypot(jamb.x - p.x, jamb.y - p.y) < widthOf(strip) / 2 + DOOR_FRAME)) return true;
 		return walls.some((wall) =>
 			Math.abs(Math.sin(angles[wall.direction] - angle)) > 0.3 && holds(wall, toFrame(p, angles[wall.direction])));
 	};
@@ -231,8 +254,12 @@ function isBare(strip: Strip): boolean {
 	return !strip.filled && !strip.repeats && widthOf(strip) >= MIN_THICKNESS;
 }
 
-/** For drawings without hatching: the layer whose lines pair up best. */
-function mostWallLikeLayer(directions: Direction[], bare: Strip[]): Strip[] {
+/**
+ * For drawings without hatching: the layer whose lines pair up best. A fence
+ * around the plot pairs up well too, but no doors hang in it. Outer walls and
+ * partitions can be on two layers, so a second one that also has doors joins in.
+ */
+function mostWallLikeLayers(directions: Direction[], bare: Strip[], swings: DoorSwing[]): Strip[] {
 	const byLayer = new Map<string, Strip[]>();
 	for (const strip of bare) {
 		for (const layer of strip.lowLayers) {
@@ -241,14 +268,23 @@ function mostWallLikeLayer(directions: Direction[], bare: Strip[]): Strip[] {
 		}
 	}
 	const drawn = lengthByLayer(directions);
-	let best: { score: number; strips: Strip[] } = { score: 0, strips: [] };
-	for (const [layer, strips] of byLayer) {
+	const layers = [...byLayer].map(([layer, strips]) => {
 		const length = totalLength(strips);
 		const paired = Math.min(1, (2 * length) / drawn.get(layer)!);
-		const score = length * paired * paired;
-		if (score > best.score) best = { score, strips };
-	}
-	return best.strips;
+		const doors = doorsOn(strips, directions, swings);
+		return { strips, paired, doors, score: length * paired * paired * (NO_DOORS + doors) };
+	}).sort((a, b) => b.score - a.score);
+	return layers.filter(({ paired, doors }, i) => i === 0 || (paired > WELL_PAIRED && doors > 0)).flatMap(({ strips }) => strips);
+}
+
+/** The share of the doors that hang on one of these strips. */
+function doorsOn(strips: Strip[], directions: Direction[], swings: DoorSwing[]): number {
+	const hangs = ({ hinge }: DoorSwing) => strips.some((strip) => {
+		const { along, across } = toFrame(hinge, directions[strip.direction].angle);
+		return across > strip.low - DOOR_FRAME && across < strip.high + DOOR_FRAME &&
+			along > strip.start - DOOR_FRAME && along < strip.end + DOOR_FRAME;
+	});
+	return swings.filter(hangs).length / Math.max(1, swings.length);
 }
 
 /**

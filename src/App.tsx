@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type ChangeEvent } from 'react';
 import type { ReadReport, WorkerReply, WorkerRequest } from './dwg/worker';
 import type { Stroke } from './dwg/flatten';
-import type { Point } from './dwg/transform';
+import { LINKED_DRAWING, type Point } from './dwg/transform';
 import { addOpening, dragItem, removeOpening, removeWall } from './edit/edits';
 import { allWalls, findWall, startModel, type Model } from './edit/model';
 import { useEditor } from './edit/useEditor';
@@ -9,7 +9,7 @@ import { Selected } from './panel/Selected';
 import type { Choices, Plan } from './plan/recognise';
 import { UNITS } from './plan/units';
 import { local } from './plan/walls';
-import { CAP, CEILING, OPENING_HEIGHTS, PARAPET, SLIDING } from './space/heights'; 
+import { CAP, CEILING, OPENING_HEIGHTS, PARAPET, SLIDING } from './space/heights';
 import type { Picked } from './space/stage';
 import { gripOf } from './view/draw';
 import { pickAt, type Selection } from './view/pick';
@@ -27,10 +27,17 @@ const VIEW_NAMES: Record<Views, string> = { plan: '2D', both: '2D + 3D', space: 
 /** On a phone, two views side by side would both be too small. */
 const isNarrow = () => window.matchMedia('(max-width: 700px)').matches;
 
+/** A damaged file can keep the reader busy forever. The largest drawing we tried takes 8 seconds on a slow computer. */
+const READ_LIMIT = 60_000;
+
 function readInWorker(request: WorkerRequest): Promise<WorkerReply> {
   return new Promise((resolve) => {
     const worker = new Worker(new URL('./dwg/worker.ts', import.meta.url), { type: 'module' });
+    const limit = setTimeout(() => finish({
+      ok: false, error: 'Reading took more than a minute, so we stopped. The DWG may be damaged. Try to open it in AutoCAD and save it again.',
+    }), READ_LIMIT);
     const finish = (reply: WorkerReply) => {
+      clearTimeout(limit);
       worker.terminate();
       resolve(reply);
     };
@@ -282,7 +289,17 @@ export function App() {
 function warningsFor(plan: Plan, { hidden, notDrawn }: ReadReport): string[] {
   const warnings = [...plan.warnings];
   if (hidden > 0) warnings.push(`${hidden.toLocaleString()} entities are on hidden layers and were left out.`);
-  const unused = Object.entries(notDrawn).sort((a, b) => b[1] - a[1]);
+  const count = (isWanted: (type: string) => boolean) =>
+    Object.entries(notDrawn).reduce((sum, [type, n]) => sum + (isWanted(type) ? n : 0), 0);
+  const linked = count((type) => type === LINKED_DRAWING);
+  if (linked > 0) {
+    warnings.unshift(`${linked} part(s) of this drawing are links to other files, and those are not in the DWG. In AutoCAD, bind them (XREF, then Bind) and save it again.`);
+  }
+  const special = count((type) => /^AEC_|PROXY/.test(type));
+  if (special > 0) {
+    warnings.unshift(`${special} object(s) come from AutoCAD Architecture or another add-on, and we cannot read their shape. They can be walls or doors. The command EXPORTTOAUTOCAD turns them into plain lines.`);
+  }
+  const unused = Object.entries(notDrawn).filter(([type]) => type !== LINKED_DRAWING).sort((a, b) => b[1] - a[1]);
   if (unused.length > 0) warnings.push(`Not used yet: ${unused.map(([type, count]) => `${count} ${type}`).join(', ')}.`);
   return warnings;
 }

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { checkOpenings, findBalconies } from './balconies';
+import { checkOpenings, findBalconies, openNamedBalconies } from './balconies';
+import type { DoorSwing } from './doorSwings';
 import type { Segment } from './faces';
 import type { Opening } from './openings';
 import { findOpenings } from './openings';
@@ -92,4 +93,44 @@ it('closes a crack in a wall without calling it an opening', () => {
 	const joined = findOpenings([wall(0, 0, 100, 0), wall(112, 0, 420, 0)], { lines: [], swings: [], fills: [] });
 	expect(joined).toHaveLength(1);
 	expect(joined[0]).toMatchObject({ to: { x: 420, y: 0 }, openings: [] });
+});
+
+it('puts a door in the space between two side walls', () => {
+	// A corridor 100 cm wide. The door at its end has no wall next to it.
+	const sides = [wall(0, 0, 0, 400), wall(120, 0, 120, 400)];
+	const swing = { hinge: { x: 15, y: 200 }, radius: 90, ends: [{ x: 105, y: 200 }, { x: 15, y: 290 }], closed: [{ x: 105, y: 200 }] };
+	const walls = findOpenings(sides, { lines: [], swings: [swing as DoorSwing], fills: [] });
+	expect(walls).toHaveLength(3);
+	expect(walls[2]).toMatchObject({ from: { x: 0, y: 200 }, to: { x: 120, y: 200 }, openings: [{ at: 60, width: 100, kind: 'door' }] });
+});
+
+it('gives a door to one wall only, also when it lies open against another', () => {
+	// The hinge is in the corner, and the open door lies along the wall that runs up.
+	const pieces = [wall(0, 0, 200, 0), wall(300, -10, 300, 400)];
+	const swing = { hinge: { x: 290, y: 0 }, radius: 90, ends: [{ x: 200, y: 0 }, { x: 290, y: 90 }], closed: [{ x: 200, y: 0 }, { x: 290, y: 90 }] };
+	const walls = findOpenings(pieces, { lines: [], swings: [swing as DoorSwing], fills: [] });
+	expect(walls.map(({ openings }) => openings.length).sort()).toEqual([0, 1]);
+	expect(walls.find(({ openings }) => openings.length === 1)!.from.y).toBeCloseTo(0);
+});
+
+it('does not take the plot around a house for a balcony', () => {
+	const walls = house([opening(210, 90, 'door')]);
+	const [x0, x1, y0, y1] = [-600, 1000, -600, 900];
+	const fence = [0, 10].flatMap((d) => [
+		line('f', x0 + d, y0 + d, x1 - d, y0 + d), line('f', x0 + d, y1 - d, x1 - d, y1 - d),
+		line('f', x0 + d, y0 + d, x0 + d, y1 - d), line('f', x1 - d, y0 + d, x1 - d, y1 - d),
+	]);
+	expect(findBalconies(walls, homeIn(walls), fence, [])).toMatchObject({ balconies: [], leftOut: 1 });
+});
+
+it('opens a balcony whose parapet is drawn like a wall, when its name says so', () => {
+	// The balcony is south of the house: 420 x 150 cm, closed off by three more walls.
+	const walls = [...house([opening(210, 200, 'window', true)]), wall(0, 0, 0, -150), wall(0, -150, 420, -150), wall(420, -150, 420, 0)];
+	const rooms = findRooms(walls, []).map((room) => ({ ...room, home: room.outline.some(({ y }) => y > 20) }));
+	const label = (name: string, place: 'home' | 'outside') => ({ name, place, at: { x: 210, y: -75 } });
+	const opened = openNamedBalconies(walls, rooms, [label('Balcony', 'outside')]);
+	expect(opened.rooms.map(({ kind }) => kind).sort()).toEqual(['balcony', 'room']);
+	expect(opened.parapets).toHaveLength(3);
+	expect(opened.walls).toHaveLength(4);
+	expect(openNamedBalconies(walls, rooms, [label('Bedroom', 'home')]).parapets).toEqual([]);
 });

@@ -6,6 +6,8 @@ export interface DoorSwing {
 	radius: number;
 	/** Where the door ends when open and when closed, in no fixed order. */
 	ends: [Point, Point];
+	/** The ends where the closed door can be. The panel is drawn at the open end, so that usually leaves one. */
+	closed: Point[];
 }
 
 /**
@@ -16,24 +18,44 @@ export interface DoorSwing {
  * quarter circles too, but nothing runs from their centre to the arc.
  */
 export function findDoorSwings(strokes: Stroke[]): DoorSwing[] {
-	const lines: [Point, Point][] = [];
+	const lines: Line[] = [];
 	for (const { type, points } of strokes) {
 		if (type === 'LINE') lines.push([points[0], points[1]]);
 		else if (type === 'LWPOLYLINE') for (let i = 1; i < points.length; i++) lines.push([points[i - 1], points[i]]);
 	}
 	return joinArcs(strokes.flatMap((stroke) => arcOf(stroke) ?? []))
 		.filter(({ sweep }) => sweep > 75 && sweep < 105)
-		.filter((arc) => hasPanel(arc, lines))
-		.map(({ hinge, radius, ends }) => ({ hinge, radius, ends }));
+		.flatMap(({ hinge, radius, ends }) => {
+			// The panel is often drawn as two lines, while the doorway has a threshold of one line at most.
+			const [a, b] = ends.map((end) => panelLines(hinge, end, radius, lines));
+			if (a + b === 0) return [];
+			return [{ hinge, radius, ends, closed: a === b ? ends : [ends[a < b ? 0 : 1]] }];
+		});
 }
 
-interface Arc extends DoorSwing {
+/** The drawn door itself, a thin shape from the hinge to the open end. Two parallel lines, but not a wall. */
+export function isDoorLeaf(from: Point, to: Point, swings: DoorSwing[]): boolean {
+	return swings.some(({ hinge, radius, ends }) => ends.some((end) => [from, to].every((p) => {
+		const [ux, uy] = [(end.x - hinge.x) / radius, (end.y - hinge.y) / radius];
+		const along = (p.x - hinge.x) * ux + (p.y - hinge.y) * uy;
+		const across = (p.y - hinge.y) * ux - (p.x - hinge.x) * uy;
+		return Math.abs(across) < radius * NEAR && along > -radius * NEAR && along < radius * (1 + NEAR);
+	})));
+}
+
+/** How far off a drawn door can be, as a part of its width. */
+const NEAR = 0.12;
+
+type Line = [Point, Point];
+
+interface Arc extends Omit<DoorSwing, 'closed'> {
 	/** In degrees. A door swings through about 90. */
 	sweep: number;
 }
 
-function arcOf({ type, points }: Stroke): Arc | null {
-	if (type !== 'ARC' || points.length < 3) return null;
+/** The circle that an arc is part of. Its centre is the hinge, in case it is a door. */
+export function arcOf({ type, points }: Stroke): Arc | null {
+	if ((type !== 'ARC' && type !== 'ELLIPSE') || points.length < 3) return null;
 	const from = points[0];
 	const to = points[points.length - 1];
 	const chord = distance(from, to);
@@ -48,6 +70,8 @@ function arcOf({ type, points }: Stroke): Arc | null {
 		x: middle.x + ((chordMiddle.x - middle.x) / bulge) * radius,
 		y: middle.y + ((chordMiddle.y - middle.y) / bulge) * radius,
 	};
+	// A stretched symbol turns a circle into an ellipse. That is only a door when it is still nearly round.
+	if (Math.abs(distance(hinge, points[Math.floor(half / 2)]) - radius) > radius * 0.03) return null;
 	return { hinge, radius, ends: [from, to], sweep: 4 * Math.atan2(2 * bulge, chord) * (180 / Math.PI) };
 }
 
@@ -74,12 +98,10 @@ function joinArcs(arcs: Arc[]): Arc[] {
 	return joined;
 }
 
-function hasPanel({ hinge, radius, ends }: DoorSwing, lines: [Point, Point][]): boolean {
-	const near = radius * 0.12;
+function panelLines(hinge: Point, end: Point, radius: number, lines: Line[]): number {
+	const near = radius * NEAR;
 	const isNear = (p: Point, q: Point) => Math.abs(p.x - q.x) < near && Math.abs(p.y - q.y) < near;
-	return lines.some(([a, b]) =>
-		(isNear(a, hinge) && ends.some((end) => isNear(b, end))) ||
-		(isNear(b, hinge) && ends.some((end) => isNear(a, end))));
+	return lines.filter(([a, b]) => (isNear(a, hinge) && isNear(b, end)) || (isNear(b, hinge) && isNear(a, end))).length;
 }
 
 function distance(a: Point, b: Point): number {

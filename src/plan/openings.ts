@@ -1,8 +1,9 @@
 import type { Point } from '../dwg/transform';
 import type { DoorSwing } from './doorSwings';
 import type { Segment } from './faces';
-import { insideFill, type FillArea } from './fills';
-import { crossingAt, isParallel, lengthOf, local, pointOn, type Wall } from './walls';
+import { contains, insideFill, type FillArea } from './fills';
+import { JOINT } from './outline';
+import { cornersOf, crossingAt, isParallel, lengthOf, local, pointOn, type Wall } from './walls';
 
 /** A gap in a wall. All sizes are in cm. */
 export interface Opening {
@@ -32,17 +33,95 @@ const DOOR = { min: 50, max: 130 };
 /** How far a door's hinge can be from the edge of the wall: the thickness of a frame. */
 const FRAME = 15;
 const MAX_STUB = 30;
+/** How bad it is for a door to have no wall at all, compared to a hinge that is this many cm off. */
+const NO_WALL = 25;
+const WRONG_END = 3;
 /** The share of a gap that window lines have to cover. */
 const COVERED = 0.7;
 
 /** Finds the openings, and makes each wall run on through its own. */
 export function findOpenings(pieces: Wall[], clues: Clues): Wall[] {
-	const swings = clues.swings.filter(({ radius }) => radius >= DOOR.min && radius <= DOOR.max);
-	const joined = bridgeGaps(pieces, { ...clues, swings });
+	const swings = clues.swings
+		.filter(({ radius }) => radius >= DOOR.min && radius <= DOOR.max)
+		.map((swing) => inOneWall(swing, pieces));
+	let joined = bridgeGaps(pieces, { ...clues, swings });
 	for (const swing of swings) addDoor(swing, joined, clues.lines);
+	if (!swings.some((swing) => hasPlace(swing, joined))) {
+		// This architect does not draw doors as arcs. Any swing we found is something else, such as a cupboard.
+		joined = bridgeGaps(pieces, { ...clues, swings: [] });
+	}
+	for (const swing of swings) if (!hasPlace(swing, joined)) joined.push(...ownWall(swing, joined));
+
+	// Second chance for the doors that have no place yet: perhaps we took the wrong end for the open one.
+	const loose = swings.filter((swing) => !hasPlace(swing, joined)).map((swing) => ({ ...swing, closed: swing.ends }));
+	if (loose.length > 0) {
+		joined = bridgeGaps(joined, { ...clues, swings: loose });
+		for (const swing of loose) addDoor(swing, joined, clues.lines);
+	}
+
 	for (const wall of joined) addWindows(wall, clues);
 	for (const wall of joined) wall.openings = mergeDoubleDoors(wall.openings);
 	return joined;
+}
+
+/**
+ * An open door lies flat against the wall next to it, so one swing can fit two
+ * walls. The door hangs in the wall whose middle is closest to the hinge.
+ */
+function inOneWall(swing: DoorSwing, walls: Wall[]): DoorSwing {
+	const misfit = (end: Point) => {
+		const offs = walls.flatMap((wall) => {
+			const door = closedDoor({ ...swing, closed: [end] }, wall);
+			if (!door || door.from > lengthOf(wall) + MAX_STUB || door.to < -MAX_STUB) return [];
+			// A gap in the wall is a better place than a spot where the wall just goes on.
+			const solid = Math.min(door.to, lengthOf(wall)) - Math.max(door.from, 0);
+			return [door.off + (solid > (door.to - door.from) / 2 ? FRAME : 0)];
+		});
+		// The door is drawn open, so the end without a panel is the likelier one. A frame or a
+		// threshold can look like a panel too, so this only decides when the walls do not.
+		const isLikely = swing.closed.some(({ x, y }) => x === end.x && y === end.y);
+		return Math.min(NO_WALL, ...offs) + (isLikely ? 0 : WRONG_END);
+	};
+	const [a, b] = swing.ends.map(misfit);
+	return a === b ? swing : { ...swing, closed: [swing.ends[a < b ? 0 : 1]] };
+}
+
+function hasPlace(swing: DoorSwing, walls: Wall[]): boolean {
+	return walls.some((wall) => {
+		const door = closedDoor({ ...swing, closed: swing.ends }, wall);
+		return door && wall.openings.some(({ at, width }) => Math.abs((door.from + door.to) / 2 - at) < width / 2);
+	});
+}
+
+/** A door can fill the whole space between two side walls. Then there is no wall next to it, so we add one that is all door. */
+function ownWall({ hinge, closed }: DoorSwing, walls: Wall[]): Wall[] {
+	for (const end of closed) {
+		const door: Wall = { from: hinge, to: end, thickness: 1, sure: true, openings: [], home: false };
+		const length = lengthOf(door);
+		const hits = walls.flatMap((wall) => {
+			const crossing = crossingAt(door, wall);
+			return crossing && crossing.missedBy < crossing.half + 1 ? [{ ...crossing, wall }] : [];
+		});
+		const before = hits.filter(({ along, half }) => along + half < 5 && along + half > -MAX_STUB);
+		const after = hits.filter(({ along, half }) => along - half > length - 5 && along - half < length + MAX_STUB);
+		// Another wall already runs here, so this is not an empty space with a door in it.
+		const isTaken = [0.25, 0.5, 0.75].some((part) => walls.some((wall) => contains(cornersOf(wall), pointOn(door, length * part))));
+		if (before.length === 0 || after.length === 0 || isTaken) continue;
+		const a = before.reduce((best, hit) => (hit.along > best.along ? hit : best));
+		const b = after.reduce((best, hit) => (hit.along < best.along ? hit : best));
+		const [start, stop] = [a.along + a.half, b.along - b.half];
+		// When a wall in the same line ends at one of those side walls, the door is part of that line.
+		const line = walls.find((wall) => isParallel(door, wall) && Math.abs(local(door, wall.from).across) < wall.thickness / 2 + FRAME &&
+			[wall.from, wall.to].some((p) => [a, b].some(({ along, half }) => Math.abs(local(door, p).along - along) < half + JOINT)));
+		const across = line ? local(door, line.from).across : 0;
+		return [{
+			...door,
+			thickness: line?.thickness ?? Math.min(a.wall.thickness, b.wall.thickness),
+			from: pointOn(door, a.along, across), to: pointOn(door, b.along, across),
+			openings: [{ at: (start + stop) / 2 - a.along, width: stop - start, kind: 'door', hasGlass: false, sure: true }],
+		}];
+	}
+	return [];
 }
 
 /** Joins two pieces of wall when the gap between them holds a door or a window. */
@@ -92,7 +171,8 @@ function bridge(wall: Wall, walls: Wall[], clues: Clues): { wall: Wall; swallowe
 				...main,
 				from: pointOn(main, first),
 				to: pointOn(main, last),
-				sure: ahead.sure && other.sure,
+				// A doubtful piece in line with a certain wall, and just as thick, is no longer doubtful.
+				sure: ahead.sure || other.sure,
 				openings: [...openings, ...other.openings.map((o) => ({ ...o, at: o.at + shift }))],
 			},
 			swallowed: next.wall,
@@ -155,24 +235,29 @@ function whatIsIn(
 	const hasGlass = covers((across) => Math.abs(across) < half * 0.8);
 	if (doorWidth > width * 0.6) return { kind: 'door', hasGlass, sure: true };
 	if (hasGlass) return { kind: 'window', hasGlass, sure: true };
-	// An architect draws all doors in one way, so only look for this one when there are no arcs.
-	if (swings.length === 0 && hasDoorPanel(wall, start, end, lines)) return { kind: 'door', hasGlass, sure: true };
+	if (hasDoorPanel(wall, start, end, lines, swings.length > 0)) return { kind: 'door', hasGlass, sure: true };
 	const edges = covers((across) => across > half * 0.8) && covers((across) => across < -half * 0.8);
 	if (edges || (continues && width <= MAX_PASSAGE)) return { kind: 'passage', hasGlass, sure: false };
 	return null;
 }
 
-/** Some architects leave out the arc, and draw only the open door: a slanted line from one side of the gap. */
-function hasDoorPanel(wall: Wall, start: number, end: number, lines: Segment[]): boolean {
+/**
+ * Some architects leave out the arc, and draw only the open door: a slanted line
+ * from one side of the gap. When the other doors do have arcs we are stricter,
+ * and this has to be a panel that stands straight out from the wall.
+ */
+function hasDoorPanel(wall: Wall, start: number, end: number, lines: Segment[], strict: boolean): boolean {
 	const width = end - start;
+	if (strict && width > DOOR.max) return false;
+	const [shortest, slant] = strict ? [0.6, 0.95] : [0.4, 0.25];
 	const reach = wall.thickness / 2 + 5;
 	const isPanel = (hinge: Point, tip: Point) => {
 		const a = local(wall, hinge);
 		const b = local(wall, tip);
 		const length = Math.hypot(b.along - a.along, b.across - a.across);
 		// Shorter than the gap is fine, because a double door has two panels.
-		return length > width * 0.4 && length < width * 1.1 && Math.abs(a.across) < reach && Math.min(Math.abs(a.along - start), Math.abs(a.along - end)) < 10 &&
-			Math.abs(b.across) > length * 0.25 && b.along > start - 10 && b.along < end + 10;
+		return length > width * shortest && length < width * 1.1 && Math.abs(a.across) < reach && Math.min(Math.abs(a.along - start), Math.abs(a.along - end)) < 10 &&
+			Math.abs(b.across) > length * slant && b.along > start - 10 && b.along < end + 10;
 	};
 	return lines.some(({ from, to }) => isPanel(from, to) || isPanel(to, from));
 }
@@ -211,8 +296,9 @@ function addDoor(swing: DoorSwing, walls: Wall[], lines: Segment[]) {
 	const ends = crossLines(wall, lines);
 	const before = ends.filter((x) => x <= door.from + 1 && x > door.from - FRAME);
 	const after = ends.filter((x) => x >= door.to - 1 && x < door.to + FRAME);
-	const start = before.length > 0 ? Math.max(...before) : door.from;
-	const end = after.length > 0 ? Math.min(...after) : door.to;
+	// It never runs on past the end of its own wall.
+	const start = Math.max(0, before.length > 0 ? Math.max(...before) : door.from);
+	const end = Math.min(lengthOf(wall), after.length > 0 ? Math.min(...after) : door.to);
 	wall.openings.push({ at: (start + end) / 2, width: end - start, kind: 'door', hasGlass: false, sure: true });
 }
 
@@ -221,15 +307,18 @@ function addWindows(wall: Wall, { lines, fills }: Clues) {
 	const half = wall.thickness / 2;
 	const length = lengthOf(wall);
 	const ends = crossLines(wall, lines);
-	const glass = parallelLines(wall, lines, half * 0.7).filter((line) =>
+	const glass = parallelLines(wall, lines, half * 0.8).filter((line) =>
 		line.to - line.from >= MIN_OPENING && line.to - line.from <= MAX_OPENING && line.from > 5 && line.to < length - 5);
-	for (const { from, to } of glass) {
+	for (const line of glass) {
+		// The glass can stop a little before the end of the window, where its frame is.
+		const from = Math.max(line.from - FRAME, ...ends.filter((x) => x < line.from + 3));
+		const to = Math.min(line.to + FRAME, ...ends.filter((x) => x > line.to - 3));
 		const middle = (from + to) / 2;
-		const isClosed = [from, to].every((x) => ends.some((end) => Math.abs(end - x) < 3));
+		const isClosed = [from, to].every((x) => ends.includes(x));
 		const isKnown = wall.openings.some(({ at, width }) => Math.abs(at - middle) < (width + to - from) / 2);
 		const isSolid = [-0.6, 0, 0.6].some((part) => insideFill(pointOn(wall, middle, half * part), fills));
 		if (!isClosed || isKnown || isSolid) continue;
-		const count = glass.filter((line) => Math.abs(line.from - from) < 5 && Math.abs(line.to - to) < 5).length;
+		const count = glass.filter((other) => Math.abs(other.from - line.from) < 5 && Math.abs(other.to - line.to) < 5).length;
 		wall.openings.push({ at: middle, width: to - from, kind: 'window', hasGlass: true, sure: count >= 2 });
 	}
 }
@@ -242,10 +331,10 @@ interface ClosedDoor {
 }
 
 /** Where a door sits in a wall when it is closed, measured along the wall. Null = not a door of this wall. */
-function closedDoor({ hinge, ends }: DoorSwing, wall: Wall): ClosedDoor | null {
+function closedDoor({ hinge, closed }: DoorSwing, wall: Wall): ClosedDoor | null {
 	const a = local(wall, hinge);
 	if (Math.abs(a.across) > wall.thickness / 2 + FRAME) return null;
-	for (const end of ends) {
+	for (const end of closed) {
 		const b = local(wall, end);
 		if (Math.abs(b.across - a.across) > 0.2 * Math.abs(b.along - a.along)) continue;
 		return { from: Math.min(a.along, b.along), to: Math.max(a.along, b.along), off: Math.abs(a.across) };
@@ -310,6 +399,16 @@ function coverage(lines: Line[], start: number, end: number): number {
 		reached = next;
 	}
 	return covered;
+}
+
+/** The two pieces of a wall that are left when an opening in it turns out to be no part of the wall. */
+export function withoutOpening(wall: Wall, opening: Opening): Wall[] {
+	const [start, end] = [opening.at - opening.width / 2, opening.at + opening.width / 2];
+	const piece = (from: number, to: number): Wall[] => (to - from < MAX_STUB / 2 ? [] : [{
+		...wall, from: pointOn(wall, from), to: pointOn(wall, to),
+		openings: wall.openings.filter(({ at }) => at > from && at < to).map((o) => ({ ...o, at: o.at - from })),
+	}]);
+	return [...piece(0, start), ...piece(end, lengthOf(wall))];
 }
 
 function reversed(wall: Wall): Wall {

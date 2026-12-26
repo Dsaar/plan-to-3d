@@ -16,14 +16,15 @@ Run the tests with `npm test`.
 5. Edit the plan in 2D, with dimensions, undo and redo. The plan is kept in the browser, and the DWG never is.
 6. Show the same model in 3D: orbit, from above, or standing in a room. Selecting in one view highlights in the other.
 7. Realistic light and materials: sun and shadows, daylight that bounces through the rooms, wood and tiles, frames and skirting boards.
+8. Other architects: tested on 14 drawings in other styles. Reads more kinds of lines, uses the doors to tell walls from fences and furniture, and says what it cannot read.
 
 ## How walls are found
 
-1. `src/plan/units.ts`: door swings are 60 to 110 cm wide, which gives the drawing unit.
+1. `src/plan/units.ts`: door swings are 60 to 110 cm wide, which gives the drawing unit. Without doors, the size of the whole drawing decides, and the app says so.
 2. `src/plan/sheets.ts`: splits the file into separate drawings and skips a crossed-out copy.
 3. `src/plan/faces.ts`: groups lines by direction.
 4. `src/plan/strips.ts`: lists the space between each pair of neighbouring parallel lines.
-5. `src/plan/walls.ts`: decides which strips are wall, starting from hatching or from the layer whose lines pair up best. Layer names are never read.
+5. `src/plan/walls.ts`: decides which strips are wall, starting from hatching or from the layer whose lines pair up best and that has doors in it. Layer names are never read.
 6. `src/plan/boxes.ts`: joins strips into whole walls and measures them along the centre line.
 
 ## How the rest is found
@@ -32,7 +33,7 @@ Run the tests with `npm test`.
 2. `src/plan/outline.ts`: merges all walls into one shape. Every hole left in it is an enclosed space.
 3. `src/plan/labels.ts`: reads room names, also when the Hebrew is garbled. Names never decide the shape of a room.
 4. `src/plan/rooms.ts`: measures the rooms to the inner faces of the walls, and picks the ones that belong to the apartment.
-5. `src/plan/balconies.ts`: steps out through each door and looks for a parapet that closes off the space.
+5. `src/plan/balconies.ts`: steps out through each door and looks for a parapet that closes off the space. A closed space that is named a balcony is opened up too.
 
 ## How editing works
 

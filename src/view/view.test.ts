@@ -9,6 +9,12 @@ it('fits the drawing to the middle of the screen', () => {
 	expect(middle.y).toBeCloseTo(300);
 });
 
+it('leaves room around the plan for the sizes beside the outer walls', () => {
+	const corner = toScreen(fit({ minX: 0, minY: 0, maxX: 1158, maxY: 1036 }, 500, 600), { x: 0, y: 1036 });
+	expect(corner.x).toBeGreaterThan(40);
+	expect(corner.y).toBeGreaterThan(40);
+});
+
 it('keeps the point under the cursor in place while zooming', () => {
 	const view = fit(bounds, 800, 600);
 	const point = { x: 123, y: 456 };

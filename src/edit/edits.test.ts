@@ -117,7 +117,8 @@ describe('moving a wall', () => {
 		// The east wall starts at 710 and the wall is 5 cm thick on that side. No slit is left.
 		expect(moved.walls[MIDDLE].from.x).toBeCloseTo(705, 2);
 		// Room B is squeezed out, and room A now covers its place.
-		expect(areas(moved)).toEqual(['A / B 20.70']);	});
+		expect(areas(moved)).toEqual(['A / B 20.70']);
+	});
 
 	it('moves the pieces of one straight wall together', () => {
 		const { walls, rooms } = twoRooms();

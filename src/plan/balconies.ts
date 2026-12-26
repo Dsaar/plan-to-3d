@@ -1,7 +1,7 @@
 import type { Point } from '../dwg/transform';
 import { toBoxes } from './boxes';
 import { groupByDirection, type Segment } from './faces';
-import type { RoomLabel } from './labels';
+import { isLivingSpace, type RoomLabel } from './labels'; 
 import { areaOfShape, enclosedSpaces, isInside, type Shape } from './outline';
 import { besideOpening, findPassages, nameOf, type Room } from './rooms';
 import { findStrips } from './strips';
@@ -12,11 +12,16 @@ const PARAPET = { min: 4, max: 40, shortest: 60 };
 /** The corners of a parapet are often drawn a little open. */
 const CORNER_GAP = 40;
 /** An opening without a door swing that is this wide, and leads to a balcony, is a sliding door. */
-const SLIDING_DOOR = 140;
+const SLIDING_DOOR = 160;
+
+/** Below this many square metres, a terrace can well be larger than the rooms. */
+const SMALL_HOME = 80;
 
 export interface Outdoors {
 	balconies: Room[];
 	parapets: Wall[];
+	/** How many outdoor spaces were too large to be a balcony. */
+	leftOut: number;
 }
 
 /**
@@ -48,17 +53,45 @@ export function findBalconies(walls: Wall[], rooms: Room[], segments: Segment[],
 		if (space) reached.add(space);
 	}
 
-	const balconies = [...reached].map((shape): Room => ({
-		...shape,
-		name: nameOf(shape, labels),
-		area: areaOfShape(shape) / 10_000,
-		kind: 'balcony',
-		home: true,
-	}));
+	// An outdoor space larger than the whole apartment is the plot around a house, not a balcony.
+	const inside = rooms.filter((room) => room.home).reduce((sum, room) => sum + room.area, 0);
+	const measured = [...reached].map((shape): Room => {
+		const name = nameOf(shape, labels);
+		// A gap in our walls can join a bedroom to the outdoors. Its name gives it away.
+		const kind = isLivingSpace(name) ? 'room' : 'balcony';
+		return { ...shape, name, area: areaOfShape(shape) / 10_000, kind, home: true };
+	});
+	const balconies = measured.filter(({ area }) => area <= Math.max(inside, SMALL_HOME));
 	const parapets = edges.filter((edge) =>
 		[1, -1].some((side) => alongside(edge, side).some((p) => balconies.some((balcony) => isInside(balcony, p)))));
-	return { balconies, parapets: joinPieces(parapets) };
+	return { balconies, parapets: joinPieces(parapets), leftOut: measured.length - balconies.length };
 }
+
+/**
+ * Some architects draw the parapet exactly like the other walls. The balcony then
+ * looks like one more room, and only its name says what it is. Its outer walls
+ * become parapets, as long as they border nothing else and have no openings.
+ */
+export function openNamedBalconies(walls: Wall[], rooms: Room[], labels: RoomLabel[]): { walls: Wall[]; parapets: Wall[]; rooms: Room[] } {
+	const holds = (room: Room, place: RoomLabel['place']) => labels.some((label) => label.place === place && isInside(room, label.at));
+	const passages = findPassages(walls, rooms);
+	const changed = rooms.map((room, i): Room => {
+		const leadsHome = passages.some(({ sides }) => sides.includes(i) && sides.some((j) => j !== null && j !== i && rooms[j].home));
+		const isBalcony = room.kind === 'room' && leadsHome && holds(room, 'outside') && !holds(room, 'home');
+		return isBalcony ? { ...room, kind: 'balcony', home: true } : room;
+	});
+	const opened = changed.filter((room, i) => room !== rooms[i]);
+	const isParapet = (wall: Wall) => {
+		if (wall.openings.length > 0 || wall.thickness > PARAPET.max) return false;
+		const [a, b] = [1, -1].map((side) => alongside(wall, side)
+			.filter((p) => !walls.some((other) => other !== wall && covers(other, p)))
+			.map((p) => changed.find((room) => isInside(room, p)) ?? null));
+		const borders = (inner: (Room | null)[], outer: (Room | null)[]) =>
+			inner.length > 0 && inner.every((room) => room !== null && opened.includes(room)) && outer.every((room) => room === null);
+		return borders(a, b) || borders(b, a);
+	};
+	return { walls: walls.filter((wall) => !isParapet(wall)), parapets: walls.filter(isParapet), rooms: changed };
+} 
 
 /** Corrects the type of an opening by what is on the other side of it. */
 export function checkOpenings(walls: Wall[], rooms: Room[]): string[] {

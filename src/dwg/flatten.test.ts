@@ -1,7 +1,9 @@
 import {
-	Arc, BlockRecord, Insert, Layer, Line, LwPolyline, LwPolylineVertex, XY, XYZ, type Entity,
+	Arc, AttributeEntity, BlockRecord, Insert, Layer, Line, LwPolyline, LwPolylineVertex, MLine, MLineSegment, MLineVertex,
+	Polyline2D, Solid, Vertex2D, XY, XYZ, type Entity,
 } from '@node-projects/acad-ts';
 import { describe, expect, it } from 'vitest';
+import { findDoorSwings } from '../plan/doorSwings';
 import { flatten } from './flatten';
 
 function block(name: string, ...entities: Entity[]) {
@@ -81,5 +83,53 @@ describe('flatten', () => {
 		const { points } = flatten(block('plan', polyline)).strokes[0];
 		expect(Math.min(...points.map((p) => p.y))).toBeCloseTo(-5, 6);
 		expectPoints([points[0], points[points.length - 1]], [[0, 0], [10, 0]]);
+	});
+
+	it('keeps the swing of a door that is drawn as one polyline', () => {
+		// The panel goes up from the hinge at (0, 0), and the quarter circle comes down to (90, 0).
+		const corners = [[0, 0, 0], [0, 90, -Math.tan(Math.PI / 8)], [90, 0, 0]].map(([x, y, bulge]) =>
+			Object.assign(new LwPolylineVertex(new XY(x, y)), { bulge }));
+		const polyline = new LwPolyline();
+		polyline.vertices.push(...corners);
+		const { strokes } = flatten(block('plan', polyline));
+		expect(strokes.map(({ type }) => type)).toEqual(['LWPOLYLINE', 'ARC']);
+		expect(findDoorSwings(strokes)).toMatchObject([{ closed: [{ x: 90, y: 0 }] }]);
+	});
+
+	it('reads the old kind of polyline', () => {
+		const corners = [[0, 0], [50, 0], [50, 20]].map(([x, y]) => new Vertex2D(new XYZ(x, y, 0)));
+		const { strokes, notDrawn } = flatten(block('plan', new Polyline2D(corners)));
+		expectPoints(strokes[0].points, [[0, 0], [50, 0], [50, 20]]);
+		expect(notDrawn).toEqual({});
+	});
+
+	it('reads both lines of a multiline, and the gap for a door in it', () => {
+		const vertex = (x: number, breaks: number[]) => Object.assign(new MLineVertex(), {
+			position: new XYZ(x, 0, 0), miter: new XYZ(0, 1, 0),
+			segments: [10, -10].map((offset) => Object.assign(new MLineSegment(), { parameters: [offset, 0, ...breaks] })),
+		});
+		const wall = new MLine();
+		wall.vertices.push(vertex(0, [100, 190]), vertex(400, []));
+		const { strokes } = flatten(block('plan', wall));
+		expect(strokes).toHaveLength(4);
+		expectPoints(strokes[0].points, [[0, 10], [100, 10]]);
+		expectPoints(strokes[3].points, [[190, -10], [400, -10]]);
+	});
+
+	it('reads a filled shape, whose corners are stored in a zigzag', () => {
+		const column = new Solid(new XYZ(0, 0, 0), new XYZ(30, 0, 0), new XYZ(0, 40, 0), new XYZ(30, 40, 0));
+		expectPoints(flatten(block('plan', column)).fills[0].loops[0], [[0, 0], [30, 0], [30, 40], [0, 40]]);
+	});
+
+	it('reads a room name that is filled in on a symbol', () => {
+		const tag = insert(block('room tag'), { insertPoint: new XYZ(5, 5, 0) });
+		tag.attributes.push(Object.assign(new AttributeEntity(), { value: 'Kitchen', insertPoint: new XYZ(100, 200, 0) }));
+		expect(flatten(block('plan', tag)).labels).toMatchObject([{ text: 'Kitchen', at: { x: 100, y: 200 } }]);
+	});
+
+	it('repeats a symbol in rows and columns', () => {
+		const chairs = insert(door(), { columnCount: 3, columnSpacing: 100, rowCount: 2, rowSpacing: 50 });
+		const starts = flatten(block('plan', chairs)).strokes.map(({ points }) => [points[0].x, points[0].y]);
+		expect(starts).toEqual([[0, 0], [100, 0], [200, 0], [0, 50], [100, 50], [200, 50]]);
 	});
 });

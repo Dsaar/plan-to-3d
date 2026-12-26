@@ -38,10 +38,14 @@ export function zoomAt(view: View, at: Point, factor: number): View {
 	};
 }
 
+/** Free space around the plan, in pixels, for the sizes that stand beside the outer walls. */
+const MARGIN = 44;
+
 export function fit(bounds: Bounds, width: number, height: number): View {
-	const scale = 0.92 * Math.min(
-		width / Math.max(1, bounds.maxX - bounds.minX),
-		height / Math.max(1, bounds.maxY - bounds.minY),
+	const free = (size: number) => Math.max(size - 2 * MARGIN, size * 0.7);
+	const scale = Math.min(
+		free(width) / Math.max(1, bounds.maxX - bounds.minX),
+		free(height) / Math.max(1, bounds.maxY - bounds.minY),
 	);
 	return {
 		scale,

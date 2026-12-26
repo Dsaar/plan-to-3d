@@ -20,9 +20,17 @@ interface Style {
 	turn?: number;
 	hatch?: boolean;
 	partitionLayer?: string;
+	/** The door panel is a thin rectangle, as wide as a very thin wall. */
+	thickDoors?: boolean;
+	/** The wall runs on under the window, which is a frame with the glass a little inside it. */
+	framedWindow?: boolean;
+	/** A hatched fence around the plot, longer than all the walls together. */
+	fence?: boolean;
+	/** Doors without an arc, only the open panel. */
+	noArcs?: boolean;
 }
 
-function flat({ unitsPerCm = 1, turn = 0, hatch = false, partitionLayer = 'K-7' }: Style): FlatDrawing {
+function flat({ unitsPerCm = 1, turn = 0, hatch = false, partitionLayer = 'K-7', ...style }: Style): FlatDrawing {
 	const drawing: FlatDrawing = { strokes: [], fills: [], symbols: [], labels: [], notDrawn: {}, hidden: 0 };
 	const place = ([x, y]: number[]): Point => ({
 		x: (x * Math.cos(turn) - y * Math.sin(turn) + 5000) * unitsPerCm,
@@ -33,7 +41,9 @@ function flat({ unitsPerCm = 1, turn = 0, hatch = false, partitionLayer = 'K-7' 
 	const rectangle = (layer: string, x: number, y: number, w: number, h: number) =>
 		line(layer, [x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]);
 	const door = (x: number, y: number, width: number) => {
-		line('mobilier', [x, y], [x + width, y]);
+		if (style.thickDoors) rectangle('K-7', x, y, width, 6);
+		else line('mobilier', [x, y], [x + width, y]);
+		if (style.noArcs) return;
 		const arc = Array.from({ length: 13 }, (_, i) => (i / 12) * (Math.PI / 2));
 		drawing.strokes.push({
 			layer: 'mobilier', type: 'ARC', symbol: null,
@@ -46,10 +56,23 @@ function flat({ unitsPerCm = 1, turn = 0, hatch = false, partitionLayer = 'K-7' 
 		[400, 0], [0, 0], [0, 600], [800, 600], [800, 0], [520, 0],
 		[520, 20], [780, 20], [780, 580], [20, 580], [20, 20], [400, 20], [400, 0],
 	];
-	line('K-7', ...outer);
+	const withoutGap = [[[0, 0], [800, 0], [800, 600], [0, 600], [0, 0]], [[20, 20], [780, 20], [780, 580], [20, 580], [20, 20]]];
+	if (style.framedWindow) for (const outline of withoutGap) line('K-7', ...outline);
+	else line('K-7', ...outer);
+	if (style.fence) {
+		const [out, inn] = [[-900, 1700, -900, 1500], [-880, 1680, -880, 1480]].map(([x0, x1, y0, y1]) =>
+			[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]);
+		for (const outline of [out, inn]) line('plot', ...outline);
+		drawing.fills.push({ layer: 'plot', loops: [out.map(place), inn.map(place)], symbol: null });
+	}
 	if (hatch) drawing.fills.push({ layer: 'solid stuff', loops: [outer.map(place)], symbol: null });
-	line('mobilier', [400, 10], [520, 10]);
-	line('mobilier', [400, 14], [520, 14]);
+	if (style.framedWindow) {
+		rectangle('mobilier', 400, -2, 120, 24);
+		rectangle('mobilier', 405, 5, 110, 10);
+	} else {
+		line('mobilier', [400, 10], [520, 10]);
+		line('mobilier', [400, 14], [520, 14]);
+	}
 
 	// The partition, with a door opening from y = 100 to y = 190.
 	rectangle(partitionLayer, 300, 20, 10, 80);
@@ -89,6 +112,9 @@ describe('recognise', () => {
 		['metres', { unitsPerCm: 0.01 }, 6],
 		['a building at an angle', { turn: 0.3 }, 5],
 		['hatched, in mm, at an angle', { hatch: true, unitsPerCm: 10, turn: -0.7 }, 4],
+		['door panels as thin rectangles on the wall layer', { thickDoors: true }, 5],
+		['a window frame drawn over the wall', { framedWindow: true }, 5],
+		['a hatched fence around the plot', { fence: true }, 5],
 	];
 	it.each(styles)('finds every wall and no furniture: %s', (_, style, unitCode) => {
 		const { walls, rooms } = recognise(flat(style), unitCode);
@@ -146,6 +172,16 @@ describe('recognise', () => {
 		const result = recognise({ ...empty, strokes: [scribble] }, 5);
 		expect(result.walls).toEqual([]);
 		expect(result.warnings.join()).toMatch(/could not find any walls/);
+	});
+
+	it('works out the unit from the size of the drawing when there are no doors to measure', () => {
+		for (const [unitsPerCm, name] of [[10, 'millimetres'], [1, 'centimetres'], [0.01, 'metres']] as const) {
+			const { unit, warnings } = recognise(flat({ unitsPerCm, noArcs: true }), 0);
+			expect(unit.name).toBe(name);
+			expect(warnings[0]).toMatch(/Check a length you know/);
+		}
+		// The file says millimetres, but the flat would be 8 cm long.
+		expect(recognise(flat({ unitsPerCm: 0.01, noArcs: true }), 4).unit.name).toBe('metres');
 	});
 
 	it('lets the user overrule the unit', () => {
