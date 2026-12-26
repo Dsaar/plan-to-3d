@@ -1,6 +1,8 @@
-import { areaD, FillRule, intersectD, unionD, type PathD } from 'clipper2-ts';
+import { areaD, differenceD, FillRule, intersectD, unionD, type PathD } from 'clipper2-ts';
 import type { Point } from '../dwg/transform';
 import { contains } from './fills';
+import type { Opening } from './openings';
+import { boundsOf } from './sheets';
 import { crossingAt, isParallel, lengthOf, local, pointOn, type Wall } from './walls';
 
 /** A closed shape, possibly with holes in it. In cm. */
@@ -56,6 +58,45 @@ export function solidOf(wall: Wall, all: Wall[]): Point[] {
 /** Walls whose ends are this close to each other are joined. */
 export const JOINT = 5;
 
+/** An opening as seen from above. `depth` is its size across the wall. */
+export function openingShape(wall: Wall, { at, width }: Opening, depth: number): Point[] {
+	const half = depth / 2;
+	const [start, end] = [at - width / 2, at + width / 2];
+	return [pointOn(wall, start, half), pointOn(wall, end, half), pointOn(wall, end, -half), pointOn(wall, start, -half)];
+}
+
+/** What is left of an outline after cutting other shapes out of it. */
+export function subtract(outline: Point[], others: Point[][]): Shape[] {
+	const own = boundsOf(outline);
+	// Most shapes are nowhere near each other, and this check is much faster than Clipper.
+	const near = others.filter((other) => {
+		const { minX, minY, maxX, maxY } = boundsOf(other);
+		return minX < own.maxX && maxX > own.minX && minY < own.maxY && maxY > own.minY;
+	});
+	return toShapes(differenceD([toPath(outline)], near.map(toPath), FillRule.NonZero, DECIMALS));
+}
+
+/** One outline around everything that touches. */
+export function mergeShapes(shapes: Shape[]): Shape[] {
+	const paths = shapes.flatMap(({ outline, holes }) => [toPath(outline), ...holes.map((hole) => toPath(hole).reverse() as PathD)]);
+	return toShapes(unionD(paths, FillRule.NonZero, DECIMALS));
+}
+
+/** Smaller loops, in cm², are only cracks from rounding. */
+const CRACK = 1;
+
+/** Clipper returns a loose list of loops. This puts each hole in the smallest outline around it. */
+function toShapes(loops: PathD[]): Shape[] {
+	const paths = loops.filter((path) => Math.abs(areaD(path)) > CRACK);
+	const shapes = paths.filter((path) => areaD(path) > 0)
+		.sort((a, b) => areaD(a) - areaD(b))
+		.map((path): Shape => ({ outline: toPoints(path), holes: [] }));
+	for (const hole of paths.filter((path) => areaD(path) < 0)) {
+		shapes.find(({ outline }) => hole.some((p) => contains(outline, p)))?.holes.push(toPoints(hole));
+	}
+	return shapes;
+}
+
 export function areaOfShape({ outline, holes }: Shape): number {
 	return Math.abs(areaD(toPath(outline))) - holes.reduce((sum, hole) => sum + Math.abs(areaD(toPath(hole))), 0);
 }
@@ -73,25 +114,28 @@ export function isInside(shape: Shape, p: Point): boolean {
 
 /** A good place for the name of a room: the point furthest from its edges. */
 export function centreOf(shape: Shape): Point {
-	const xs = shape.outline.map((p) => p.x);
-	const ys = shape.outline.map((p) => p.y);
-	const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-	let best = { p: shape.outline[0], distance: -1 };
+	const none = { p: shape.outline[0], toEdge: -1 };
+	return pointsInside(shape).reduce((best, point) => (point.toEdge > best.toEdge ? point : best), none).p;
+}
+
+/** A grid of points inside the shape, and how far each is from the nearest edge. */
+export function pointsInside(shape: Shape): { p: Point; toEdge: number }[] {
+	const { minX, maxX, minY, maxY } = boundsOf(shape.outline);
+	const points: { p: Point; toEdge: number }[] = [];
 	const STEPS = 24;
 	for (let i = 1; i < STEPS; i++) {
 		for (let j = 1; j < STEPS; j++) {
 			const p = { x: minX + ((maxX - minX) * i) / STEPS, y: minY + ((maxY - minY) * j) / STEPS };
 			if (!isInside(shape, p)) continue;
-			const distance = Math.min(...[shape.outline, ...shape.holes].map((loop) => distanceToEdge(loop, p)));
-			if (distance > best.distance) best = { p, distance };
+			points.push({ p, toEdge: Math.min(...[shape.outline, ...shape.holes].map((loop) => distanceToEdge(loop, p))) });
 		}
 	}
-	return best.p;
+	return points;
 }
 
 /** How wide the shape is at a point inside it, measured horizontally. */
 export function spanAt(shape: Shape, p: Point): { left: number; right: number } {
-		let [left, right] = [-Infinity, Infinity];
+	let [left, right] = [-Infinity, Infinity];
 	for (const loop of [shape.outline, ...shape.holes]) {
 		loop.forEach((a, i) => {
 			const b = loop[(i + 1) % loop.length];

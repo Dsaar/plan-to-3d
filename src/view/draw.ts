@@ -2,8 +2,8 @@ import type { Stroke } from '../dwg/flatten';
 import type { Point } from '../dwg/transform';
 import { allWalls, findOpening, findWall, type Model } from '../edit/model';
 import type { Opening } from '../plan/openings';
-import { centreOf, solidOf, spanAt } from '../plan/outline'; 
-import { cornersOf, lengthOf, pointOn, type Wall } from '../plan/walls';
+import { centreOf, openingShape, solidOf, spanAt } from '../plan/outline';
+import { cornersOf, lengthOf, pointOn } from '../plan/walls';
 import type { Selection } from './pick';
 
 export const COLOURS = {
@@ -51,7 +51,7 @@ export function planLayers(model: Model, selection: Selection | null): Layer[] {
 		{ path: toPath(own.filter((wall) => wall.sure).map((wall) => solidOf(wall, all))), colour: COLOURS.wall },
 		{ path: toPath(own.filter((wall) => !wall.sure).map((wall) => solidOf(wall, all))), colour: COLOURS.unsure },
 		// Openings: a white gap, with a coloured strip in the middle that shows the type.
-		{ path: toPath(openings.map(({ wall, opening }) => openingShape(wall, opening, wall.thickness))), colour: '#fff' },
+		{ path: toPath(walls.flatMap((wall) => wall.openings.map((opening) => openingShape(wall, opening, wall.thickness)))), colour: '#fff' },
 		{ path: ofKind('window'), colour: COLOURS.window },
 		{ path: ofKind('door'), colour: COLOURS.door },
 		{ path: ofKind('passage'), colour: COLOURS.passage },
@@ -88,11 +88,6 @@ export function gripOf(model: Model, selection: Selection | null): Grip | null {
 	return { at, direction: { x: next.x - at.x, y: next.y - at.y } };
 }
 
-function openingShape(wall: Wall, { at, width }: Opening, depth: number): Point[] {
-	const half = depth / 2;
-	const [start, end] = [at - width / 2, at + width / 2];
-	return [pointOn(wall, start, half), pointOn(wall, end, half), pointOn(wall, end, -half), pointOn(wall, start, -half)];
-}
 
 export interface RoomText {
 	at: Point;

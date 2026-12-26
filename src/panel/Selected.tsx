@@ -4,6 +4,7 @@ import {
 import { findOpening, findWall, type EditOpening, type EditRoom, type EditWall, type Model } from '../edit/model';
 import type { Opening } from '../plan/openings';
 import { lengthOf } from '../plan/walls';
+import { OPENING_HEIGHTS } from '../space/heights';
 import { formatCm } from '../view/dimensions';
 import { COLOURS } from '../view/draw';
 import type { Selection } from '../view/pick';
@@ -58,6 +59,7 @@ function WallDetails({ wall, isParapet, onEdit }: { wall: EditWall; isParapet: b
 
 function OpeningDetails({ wall, opening, onEdit }: { wall: EditWall; opening: EditOpening; onEdit: OnEdit }) {
 	const { id, kind, width, sure, edited } = opening;
+	const { bottom, top } = OPENING_HEIGHTS[kind];
 	return (
 		<>
 			<p>
@@ -71,6 +73,9 @@ function OpeningDetails({ wall, opening, onEdit }: { wall: EditWall; opening: Ed
 				</select>
 			</label>
 			<Field label="Width" unit="cm" value={formatCm(width)} onCommit={(text) => onEdit((m) => setWidth(m, id, toNumber(text)))} />
+			<p className="hint">
+				In 3D it goes from {bottom} to {top} cm above the floor. That is our default, because the plan does not give heights.
+			</p>
 			<p className="hint">Drag it along the wall, or use the arrow keys. The blue sizes show the free wall on both sides.</p>
 			<button type="button" onClick={() => onEdit((m) => removeOpening(m, id))}>Delete {KIND_NAMES[kind].toLowerCase()}</button>
 		</>

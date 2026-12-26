@@ -1,0 +1,21 @@
+import type { Opening } from '../plan/openings';
+
+/*
+ * A floor plan is flat, so it does not say how high things are. Only the ceiling
+ * height was given to us. The rest are normal sizes, and the app says so.
+ * All sizes are in cm, measured from the floor.
+ */
+
+export const CEILING = 260;
+export const PARAPET = 105;
+/** The part of the floor below the rooms that you see from outside. */
+export const SLAB = 25;
+/** How high a standing person's eyes are. */
+export const EYE = 160;
+
+/** Where the hole in the wall begins and ends. */
+export const OPENING_HEIGHTS: Record<Opening['kind'], { bottom: number; top: number }> = {
+	door: { bottom: 0, top: 220 },
+	passage: { bottom: 0, top: 220 },
+	window: { bottom: 100, top: 220 },
+};

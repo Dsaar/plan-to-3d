@@ -126,11 +126,104 @@ select {
 	color: #fff;
 }
 
-.plan {
+main {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+}
+
+.bar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: 8px 12px;
+	border-bottom: 1px solid #d5dbe1;
+}
+
+/* Three buttons that look like one. */
+.switch {
+	display: flex;
+	margin-right: 10px;
+}
+
+.switch button {
+	border-radius: 0;
+	margin-left: -1px;
+}
+
+.switch button:first-child {
+	border-radius: 6px 0 0 6px;
+}
+
+.switch button:last-child {
+	border-radius: 0 6px 6px 0;
+}
+
+.views {
+	position: relative;
+	display: flex;
+	flex: 1;
+	min-height: 0;
+}
+
+.plan,
+.space {
 	position: relative;
 	flex: 1;
 	min-width: 0;
 	min-height: 0;
+}
+
+.space {
+	border-left: 1px solid #d5dbe1;
+	background: #dde7ee;
+}
+
+[hidden] {
+	display: none;
+}
+
+.space-canvas,
+.space-canvas canvas {
+	position: absolute;
+	inset: 0;
+	touch-action: none;
+}
+
+.space-canvas {
+	overflow: hidden;
+}
+
+.space-canvas canvas {
+	cursor: grab;
+}
+
+.space-canvas canvas:active {
+	cursor: grabbing;
+}
+
+/* The names of the rooms lie over the 3D view, but clicks go through them. */
+.labels {
+	position: absolute !important;
+	inset: 0;
+	pointer-events: none;
+	font-size: 12px;
+	line-height: 1.3;
+	text-align: center;
+	color: #0f172a;
+	text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 6px #fff;
+}
+
+.labels div div:first-child {
+	font-weight: 600;
+}
+
+.no-space {
+	margin: 0;
+	padding: 64px 24px;
+	text-align: center;
 }
 
 /* touch-action: none lets us handle pinch and drag instead of the browser. */
@@ -146,7 +239,8 @@ select {
 	cursor: grabbing;
 }
 
-.plan button,
+main button,
+main select,
 aside section>button,
 .buttons button {
 	padding: 6px 12px;
@@ -158,12 +252,12 @@ aside section>button,
 	cursor: pointer;
 }
 
-.plan button:disabled {
+main button:disabled {
 	color: #94a3b8;
 	cursor: default;
 }
 
-.plan button[aria-pressed='true'] {
+main button[aria-pressed='true'] {
 	background: #1d4ed8;
 	border-color: #1d4ed8;
 	color: #fff;
@@ -179,16 +273,20 @@ aside section>button,
 	position: absolute;
 	top: 12px;
 	left: 12px;
-	/* Room for "Show all" on a narrow screen. */
-	right: 104px;
+	right: 12px;
 	display: flex;
 	flex-wrap: wrap;
 	gap: 6px;
 	pointer-events: none;
 }
 
-.tools button {
+.tools button,
+.tools select {
 	pointer-events: auto;
+}
+
+.tools select {
+	max-width: 170px;
 }
 
 /* Lies over the plan, but clicks go through it. */
@@ -257,17 +355,37 @@ aside section>button,
 		border-top: 1px solid #d5dbe1;
 	}
 
-	.plan {
+	main {
 		flex: 1.5;
 	}
 
-	/* Small enough for one row on a phone. */
-	.plan button {
-		padding: 6px 8px;
-		font-size: 13px;
+	/* Side by side needs a wider screen. */
+	.switch button:nth-child(2) {
+		display: none;
 	}
 
-	.tools {
-		right: 84px;
+	/* Above each other, when a window with both views is made this narrow. */
+	.views {
+		flex-direction: column;
+	}
+
+	.space {
+		border-left: 0;
+	}
+
+	/* Small enough for one row on a phone. */
+	.bar {
+		gap: 4px;
+		padding: 6px;
+	}
+
+	.switch {
+		margin-right: 2px;
+	}
+
+	main button,
+	main select {
+		padding: 6px 7px;
+		font-size: 13px;
 	}
 }

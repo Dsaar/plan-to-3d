@@ -31,6 +31,7 @@ Run the tests with `npm test`.
 3. `src/plan/labels.ts`: reads room names, also when the Hebrew is garbled. Names never decide the shape of a room.
 4. `src/plan/rooms.ts`: measures the rooms to the inner faces of the walls, and picks the ones that belong to the apartment.
 5. `src/plan/balconies.ts`: steps out through each door and looks for a parapet that closes off the space.
+6. Show the same model in 3D: orbit, from above, or standing in a room. Selecting in one view highlights in the other.
 
 ## How editing works
 
@@ -39,3 +40,13 @@ Run the tests with `npm test`.
 3. `src/edit/edits.ts`: every edit takes a model and returns a new one, or says why it cannot. A wall stops before it covers a door or runs into another wall.
 4. `src/edit/history.ts`: undo and redo go through whole models. One drag is one step.
 5. `src/edit/saved.ts`: keeps the plan in the browser's local storage. "Start over" removes it.
+
+
+## How the 3D view is built
+
+1. `src/space/solids.ts`: turns the model into solid pieces, still in plan coordinates. Every wall, opening and room keeps its id, and every spot belongs to one wall only.
+2. `src/space/heights.ts`: the heights. The ceiling was given. The others are defaults, because a plan does not hold them.
+3. `src/space/meshes.ts`: turns the pieces into three.js meshes, in metres. The only place where coordinates are converted.
+4. `src/space/viewpoint.ts`: picks a good place to stand in a room.
+5. `src/space/stage.ts`: scene, light, camera and clicks. It builds the geometry again after every edit and only draws when something changed.
+6. `src/space/match.test.ts`: measures the finished 3D triangles and compares them with the plan.

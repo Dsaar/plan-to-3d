@@ -80,6 +80,8 @@ export function PlanView(props: Props) {
 		function draw() {
 			frame = 0;
 			const { clientWidth: width, clientHeight: height } = canvas;
+			// Hidden while only the 3D view is shown.
+			if (width === 0 || height === 0) return;
 			const ratio = window.devicePixelRatio || 1;
 			canvas.width = width * ratio;
 			canvas.height = height * ratio;

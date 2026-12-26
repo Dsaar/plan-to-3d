@@ -1,18 +1,31 @@
-import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type ChangeEvent } from 'react';
 import type { ReadReport, WorkerReply, WorkerRequest } from './dwg/worker';
 import type { Stroke } from './dwg/flatten';
 import type { Point } from './dwg/transform';
 import { addOpening, dragItem, removeOpening, removeWall } from './edit/edits';
-import { allWalls, startModel, type Model } from './edit/model';
+import { allWalls, findWall, startModel, type Model } from './edit/model';
 import { useEditor } from './edit/useEditor';
 import { Selected } from './panel/Selected';
 import type { Choices, Plan } from './plan/recognise';
 import { UNITS } from './plan/units';
 import { local } from './plan/walls';
+import { CEILING, OPENING_HEIGHTS, PARAPET } from './space/heights';
+import type { Picked } from './space/stage';
 import { gripOf } from './view/draw';
 import { pickAt, type Selection } from './view/pick';
 import { PlanView } from './view/PlanView';
 import { wallAt } from './view/wallAt';
+
+/** The 3D part is the biggest, so the page starts without it. If it cannot be loaded, the plan has to keep working. */
+const loadSpace = () => import('./space/SpaceView').catch(() => ({
+  default: () => <p className="no-space">The 3D part could not be loaded. Check the connection and refresh the page.</p>,
+}));
+const SpaceView = lazy(loadSpace);
+
+type Views = 'plan' | 'both' | 'space';
+const VIEW_NAMES: Record<Views, string> = { plan: '2D', both: '2D + 3D', space: '3D' };
+/** On a phone, two views side by side would both be too small. */
+const isNarrow = () => window.matchMedia('(max-width: 700px)').matches;
 
 function readInWorker(request: WorkerRequest): Promise<WorkerReply> {
   return new Promise((resolve) => {
@@ -52,12 +65,17 @@ export function App() {
   const [showDimensions, setShowDimensions] = useState(true);
   /** What the next click on a wall adds. */
   const [placing, setPlacing] = useState<'door' | 'window' | null>(null);
+  const [views, setViews] = useState<Views>(() => (isNarrow() ? 'plan' : 'both'));
+  /** Once opened, the 3D view stays, so it is still at the same spot when a phone switches back to it. */
+  const [usesSpace, setUsesSpace] = useState(views !== 'plan');
   const { opened, model, selection } = editor;
 
   async function read(file: File, choices: Choices) {
     if (editor.isChanged && !confirm('This reads the drawing from the start and drops your changes. Go on?')) return;
     setBusy(true);
     setError(null);
+    // Fetch the 3D part while the drawing is being read.
+    void loadSpace();
     const reply = await readInWorker({ file: await file.arrayBuffer(), choices });
     setBusy(false);
     if (!reply.ok) {
@@ -83,7 +101,8 @@ export function App() {
     setPlacing(null);
   }
 
-  function onClick(at: Point, slack: number) {
+  /** A click in either view. In 2D it can be a little off, and in 3D it hits something or nothing. */
+  function onPlanClick(at: Point, slack: number) {
     if (!model) return;
     if (!placing) {
       editor.select(pickAt(model, at, slack));
@@ -91,10 +110,25 @@ export function App() {
     }
     const walls = allWalls(model);
     const index = wallAt(walls, at, slack);
-    // Missed the wall: keep waiting.
-    if (index === null) return;
-    editor.apply((m) => addOpening(m, walls[index].id, local(walls[index], at).along, placing));
+    if (index !== null) place(walls[index].id, at);
+  }
+
+  function onSpaceClick(picked: Picked | null) {
+    if (!placing) editor.select(picked?.element ?? null);
+    else if (picked?.element.kind === 'wall') place(picked.element.id, picked.at);
+  }
+
+  /** Adds the door or window that the user is placing. A click that misses the walls never gets here, so we keep waiting. */
+  function place(wallId: string, at: Point) {
+    const wall = model && findWall(model, wallId);
+    if (!wall || !placing) return;
+    editor.apply((m) => addOpening(m, wallId, local(wall, at).along, placing));
     setPlacing(null);
+  }
+
+  function show(next: Views) {
+    setViews(next);
+    if (next !== 'plan') setUsesSpace(true);
   }
 
   function removeSelected() {
@@ -194,23 +228,13 @@ export function App() {
         )}
       </aside>
       {!busy && opened && model && (
-        <div className="plan">
-          <PlanView
-            // Another plan starts with a fresh camera. An edit does not.
-            key={editor.planNumber}
-            model={model}
-            strokes={drawing?.plan.strokes ?? NO_STROKES}
-            highlightedLayer={layer}
-            showLines={showLines}
-            showDimensions={showDimensions}
-            selection={selection}
-            placing={placing !== null}
-            onClick={onClick}
-            onDrag={(from, to) => selection && editor.preview((m) => dragItem(m, selection.id, from, to))}
-            onDrop={() => editor.finishPreview(true)}
-            onCancel={() => editor.finishPreview(false)}
-          />
-          <div className="tools">
+        <main>
+          <div className="bar">
+            <span className="switch">
+              {(Object.keys(VIEW_NAMES) as Views[]).map((name) => (
+                <button key={name} type="button" aria-pressed={views === name} onClick={() => show(name)}>{VIEW_NAMES[name]}</button>
+              ))}
+            </span>
             <button type="button" onClick={editor.undo} disabled={!editor.canUndo}>Undo</button>
             <button type="button" onClick={editor.redo} disabled={!editor.canRedo}>Redo</button>
             {(['door', 'window'] as const).map((kind) => (
@@ -219,10 +243,36 @@ export function App() {
               </button>
             ))}
           </div>
-          <p className="notice" role="status">
-            {placing ? `Click the wall where the ${placing} should go. Esc cancels.` : editor.notice}
-          </p>
-        </div>
+          <div className="views">
+            <div className="plan" hidden={views === 'space'}>
+              <PlanView
+                // Another plan starts with a fresh camera. An edit does not.
+                key={editor.planNumber}
+                model={model}
+                strokes={drawing?.plan.strokes ?? NO_STROKES}
+                highlightedLayer={layer}
+                showLines={showLines}
+                showDimensions={showDimensions}
+                selection={selection}
+                placing={placing !== null}
+                onClick={onPlanClick}
+                onDrag={(from, to) => selection && editor.preview((m) => dragItem(m, selection.id, from, to))}
+                onDrop={() => editor.finishPreview(true)}
+                onCancel={() => editor.finishPreview(false)}
+              />
+            </div>
+            {usesSpace && (
+              <div className="space" hidden={views === 'plan'}>
+                <Suspense fallback={<p className="no-space">Loading the 3D view…</p>}>
+                  <SpaceView key={editor.planNumber} model={model} selection={selection} onPick={onSpaceClick} />
+                </Suspense>
+              </div>
+            )}
+            <p className="notice" role="status">
+              {placing ? `Click the wall where the ${placing} should go. Esc cancels.` : editor.notice}
+            </p>
+          </div>
+        </main>
       )}
     </div>
   );
@@ -246,7 +296,8 @@ interface RoomsProps {
 function Rooms({ model, selection, onSelect }: RoomsProps) {
   const own = model.rooms.filter((room) => room.home);
   const closed = own.filter((room) => !room.mixed);
-  const total = closed.filter(({ kind }) => kind === 'room').reduce((sum, { area }) => sum + area, 0);  if (own.length === 0) return null;
+  const total = closed.filter(({ kind }) => kind === 'room').reduce((sum, { area }) => sum + area, 0);
+  if (own.length === 0) return null;
   return (
     <section>
       <h2>Rooms</h2>
@@ -271,12 +322,19 @@ function Rooms({ model, selection, onSelect }: RoomsProps) {
   );
 }
 
+const inMetres = (cm: number) => (cm / 100).toFixed(2);
+
 function Warnings({ model, read }: { model: Model; read: string[] }) {
   const open = model.lost.filter(({ home }) => home);
   const mixed = model.rooms.filter((room) => room.home && room.mixed);
   return (
     <section>
       <h2>Warnings</h2>
+      <p>
+        A floor plan does not say how high things are. The ceiling is at {inMetres(CEILING)} m, as given for this project. These heights are
+        our own defaults: doors {inMetres(OPENING_HEIGHTS.door.top)} m, windows from {inMetres(OPENING_HEIGHTS.window.bottom)} to{' '}
+        {inMetres(OPENING_HEIGHTS.window.top)} m, parapets {inMetres(PARAPET)} m.
+      </p>
       {open.length + mixed.length > 0 && (
         <ul className="problems">
           {open.map(({ id, name, kind }) => (
