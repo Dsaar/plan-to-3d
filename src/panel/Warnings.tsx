@@ -75,6 +75,13 @@ export function Warnings({ read, linkFor }: { read: string[]; linkFor: LinkFor }
 				</li>
 				<li>A door of {inMetres(SLIDING)} m or wider is shown as a sliding glass door. That is a guess from its width.</li>
 			</ul>
+			<h3>Not built in 3D</h3>
+			<ul>
+				<li>
+					Stairs, lifts, furniture and kitchen or bathroom fittings are not built in 3D, even when the drawing shows them. Walls outside
+					the apartment are plain grey.
+				</li>
+			</ul>
 			{unread.length > 0 && (
 				<>
 					<h3>Not read</h3>

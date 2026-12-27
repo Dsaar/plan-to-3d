@@ -58,6 +58,7 @@ Other runs showed fewer frames, but so did an empty canvas in the same window (1
 - A drawing with everything on one layer gives a poor result. Curved and single-line walls are not supported.
 - AutoCAD Architecture objects and linked files (XREF) cannot be read, and the app says so.
 - An open-plan living room and kitchen count as one room. A balcony needs a drawn edge.
+- Stairs, lifts and furniture are not built in 3D. The building around the apartment is plain grey walls.
 
 ## What I cut, and why
 
