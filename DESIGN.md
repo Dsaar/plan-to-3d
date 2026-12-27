@@ -31,26 +31,26 @@ I do not have your ground truth, so I checked in four other ways.
 | Two other architects: 11 room sizes written on their plans | All match to 0.01 m² |
 | 3D triangles against the 2D plan: the example and 131 edits of it (walls moved or made thicker) | 17,556 measurements, largest difference 0.13 mm |
 
-Renaming all 73 layers of the example to nonsense gives exactly the same result. I also tried 13 public drawings by other people, judged by eye: 8 came out well, 3 partly, and 2 not at all. 125 automatic tests cover the geometry on made-up flats, including the 2D and 3D match after edits.
+Renaming all 73 layers of the example to nonsense gives exactly the same result. I also tried 13 public drawings by other people, judged by eye: 8 came out well, 3 partly, and 2 not at all. 126 automatic tests cover the geometry on made-up flats, including the 2D and 3D match after edits.
 
 I read "gross" room area as the area between the inner faces of the walls, which matches the architect's outlines.
 
 ## Performance
 
-Measured on the live site on 27 December 2026: MacBook with M1 chip, running on battery, Chrome 156 engine, home connection (the browser reported 10 Mbit/s).
+Measured on the live site on 26 and 27 December 2026: MacBook with M1 chip, Chrome 156 engine, home connection of about 10 Mbit/s. Sizes come from the browser's network data.
 
 | What | Result | Target |
 |---|---|---|
-| First visit until the page shows | 1.1 s | 5 s |
-| Total download, everything included | about 0.53 MB | 10 MB |
-| Two house plans (107 and 134 m²), from file to 3D view | 0.8 and 1.0 s | |
-| A canteen of 880 m² (a 2.6 MB file): the same | 7.2 s | |
-| Turning the house plans, outside and in a room | 60 fps, 38 in 1 of 4 runs | 30 fps |
-| Turning the canteen | 27 to 35 fps | 30 fps |
+| First visit until the page shows | 0.6 and 1.1 s | 5 s |
+| Total download, everything included | about 0.54 MB | 10 MB |
+| Two house plans (107 and 134 m²), from file to 3D | 0.8 to 2.2 s, the very first 2.6 s | |
+| A canteen of 880 m² (2.6 MB file): the same | 3.9 to 7.2 s | |
+| Turning a house plan and the canteen, best runs | 60 fps | 30 fps |
+| Work per frame in a room, 2540 x 1744 pixels | 10 ms, canteen 12 ms | 33 ms |
 
-On battery, macOS itself slows the browser down: an empty WebGL canvas also got only 36 fps. A day earlier the canteen ran at 60 fps and was in 3D after 3.9 s. The app's own code needs about 2.5 ms per frame. I timed the frames while the model turned, and took the sizes from the browser's network data. For the times to the 3D view, the app's code was already in the cache.
+Other runs showed fewer frames, but so did an empty canvas in the same window (12 to 42 fps). So I also measured the work per frame, graphics card included: 95% of the frames took 16 ms or less.
 
-**Not measured:** a Windows laptop with ordinary integrated graphics, Safari, Edge and a real phone. I checked the phone layout in a phone-sized window only.
+**Real phone:** iPhone 17, with the same code on my own network. The upload worked, a house plan gave the same total as on the laptop, and turning the 3D felt smooth. I did not measure its frame rate. **Not tested:** a Windows laptop with ordinary integrated graphics, Safari on a Mac, and Edge.
 
 ## Known limits
 

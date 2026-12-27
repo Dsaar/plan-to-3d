@@ -19,14 +19,16 @@ Open the address it prints, usually http://localhost:5173, and choose a DWG file
 
 ## Use it
 
+- **Open** a DWG with the button, or drop it on the start page.
 - **Select** a wall, door, window or room in 2D or 3D. Its sizes are at the top of the side panel, and you can change them there.
 - **Move** a selected wall, door or window by dragging it in 2D, or with the arrow keys (1 cm, or 10 cm with Shift).
 - **Add** a door or window with the buttons on the plan, then click a wall. Delete removes the selected one.
-- **Start over** with the button next to the file name. It removes the plan from this browser.
+- **Start over** with the button next to the file name. It asks first, and then removes the plan from this browser.
 - **Undo** with Ctrl+Z (Cmd+Z on a Mac). Redo with Ctrl+Y or Shift+Ctrl+Z.
 - **Look around** in 3D: around, from above, or standing in a room.
 - **Read the warnings** in the side panel. The number on the tab says how many need a look, and real problems stand in red above the tabs.
 - **Correct a wrong guess** in the Drawing tab: the unit, or which drawing in the file to use.
+- **On a phone** the panel is a sheet at the bottom: tap an element for its sizes, or a tab for its list. The menu at the top left holds the file name, "Open a plan", "Back to the original" and "Start over".
 
 ## Stages
 
@@ -39,6 +41,7 @@ Open the address it prints, usually http://localhost:5173, and choose a DWG file
 7. Realistic light and materials: sun and shadows, daylight that bounces through the rooms, wood and tiles, frames and skirting boards.
 8. Other architects: tested on 13 public drawings found on GitHub in other styles. Reads more kinds of lines, uses the doors to tell walls from fences and furniture, and says what it cannot read.
 9. Start screen, design document and measurements on the live site.
+10. A clearer interface: a top bar, a panel with tabs, grouped warnings, drag and drop, dialogs before a plan is lost, and a layout for phones.
 
 ## How walls are found
 
@@ -68,9 +71,11 @@ Open the address it prints, usually http://localhost:5173, and choose a DWG file
 ## How the page is built
 
 1. `src/App.tsx`: holds the open plan and decides what a click or a key does.
-2. `src/panel/TopBar.tsx` and `Start.tsx`: the bar at the top, and the page before there is a plan.
+2. `src/panel/TopBar.tsx` and `Start.tsx`: the bar at the top, and the page before there is a plan. `useFileDrop.ts` lets you drop a file there.
 3. `src/panel/Panel.tsx`: the side panel. `Selected.tsx` is always on top, and `Rooms.tsx`, `Warnings.tsx` and `Drawing.tsx` are the tabs.
 4. `src/panel/sortWarnings.ts`: sorts the warnings into problems, guesses to check, and things that were not read. A warning it does not know counts as one to check.
+5. `src/panel/Ask.tsx`: the question before something that undo cannot bring back. It uses the browser's own `<dialog>`.
+6. `src/panel/useMedia.ts`: when the page counts as small, and when the panel becomes a sheet. `App.tsx` turns that into the classes `small` and `sheet`, which the last part of `src/style.css` uses.
 
 ## How the 3D view is built
 
