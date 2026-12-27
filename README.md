@@ -2,10 +2,29 @@
 
 Turns a DWG floor plan into an editable 2D plan and a matching 3D model, in the browser.
 
+Live: https://plan-to-3d-eight.vercel.app/ (no login). The choices, measurements and limits are in [DESIGN.md](DESIGN.md).
+
+## Install and run
+
+You need Node.js 22.12 or newer. It takes about a minute.
+
     npm install
     npm run dev
 
-Run the tests with `npm test`.
+Open the address it prints, usually http://localhost:5173, and choose a DWG file. No drawing is included, because the example plan is private.
+
+- `npm test` runs the tests.
+- `npm run build` checks the types and builds the site into `dist`.
+- `npx vercel --prod` puts it online. It is a static site, without a server part.
+
+## Use it
+
+- **Select** a wall, door, window or room in 2D or 3D. Its sizes are on the left, and you can change them there.
+- **Move** a selected wall, door or window by dragging it in 2D, or with the arrow keys (1 cm, or 10 cm with Shift).
+- **Add** a door or window with the buttons at the top, then click a wall. Delete removes the selected one.
+- **Undo** with Ctrl+Z (Cmd+Z on a Mac). Redo with Ctrl+Y or Shift+Ctrl+Z.
+- **Look around** in 3D: around, from above, or standing in a room.
+- **Read the warnings** on the left. They say what is a guess and what could not be read.
 
 ## Stages
 
@@ -16,7 +35,8 @@ Run the tests with `npm test`.
 5. Edit the plan in 2D, with dimensions, undo and redo. The plan is kept in the browser, and the DWG never is.
 6. Show the same model in 3D: orbit, from above, or standing in a room. Selecting in one view highlights in the other.
 7. Realistic light and materials: sun and shadows, daylight that bounces through the rooms, wood and tiles, frames and skirting boards.
-8. Other architects: tested on 14 drawings in other styles. Reads more kinds of lines, uses the doors to tell walls from fences and furniture, and says what it cannot read.
+8. Other architects: tested on 14 public drawings found on GitHub in other styles. Reads more kinds of lines, uses the doors to tell walls from fences and furniture, and says what it cannot read.
+9. Start screen, design document and measurements on the live site.
 
 ## How walls are found
 
@@ -43,7 +63,6 @@ Run the tests with `npm test`.
 4. `src/edit/history.ts`: undo and redo go through whole models. One drag is one step.
 5. `src/edit/saved.ts`: keeps the plan in the browser's local storage. "Start over" removes it.
 
-
 ## How the 3D view is built
 
 1. `src/space/solids.ts`: turns the model into solid pieces, still in plan coordinates. Every wall, opening and room keeps its id, and every spot belongs to one wall only.
@@ -63,3 +82,7 @@ The sun is a normal light with one shadow map, drawn again only when something m
 2. `src/light/bake.ts`: looks around from points in the air every 25 cm, and notes how much light arrives there from each side.
 3. `src/light/worker.ts`: runs that in the background, so the page keeps responding.
 4. `src/light/daylight.ts`: hands the result to three.js as a light probe grid. During a drag, the last result stays in use.
+
+## Licences
+
+`@node-projects/acad-ts`, `react` and `three` have the MIT licence, and `clipper2-ts` has the Boost licence. All of them allow commercial use.

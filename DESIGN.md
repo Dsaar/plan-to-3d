@@ -1,0 +1,79 @@
+# Plan to 3D: design
+
+Live: https://plan-to-3d-eight.vercel.app/ (no login). Setup and a guide to the code are in README.md.
+
+## Approach
+
+One model of the apartment drives both views. **Walls, parapets and openings are the truth.** A wall is a centre line with a thickness, and an opening is a position and a width on that wall. Rooms are worked out from the walls again after every edit, so they can never disagree with them. The 2D plan, the 3D model and the light only read this model. An edit returns a new model, so undo just goes back to an earlier one.
+
+1. **Read.** A web worker reads the DWG and unpacks all symbols into plain lines.
+2. **Recognise.** Doors are 60 to 110 cm wide, which gives the unit. Walls come from hatching, or from pairs of parallel lines with doors in them. Gaps in walls become doors and windows. Every hole left in the merged walls is a room. **Layer names are never read.**
+3. **Show.** The same solid pieces become the 3D geometry and the input for the light.
+
+**DWG reader:** `@node-projects/acad-ts`. It reads DWG directly in the browser, so there is no server and the drawing never leaves the computer. Its licence is MIT. I ruled out LibreDWG because it is GPL, and converters such as ODA because they need a server or an install. There are no serverless functions.
+
+## Hardest problems
+
+- **What is a wall?** Fences, counters and wardrobes are also two parallel lines. Doors decide: they only hang in walls.
+- **Which wall is a door in?** An open door lies flat against the wall beside it. The hinge point decides.
+- **Balconies are not closed rooms.** The app steps out through each outside door and looks for a low wall.
+- **Corners.** Two walls overlap there, which flickers in 3D. Each spot now belongs to one wall only.
+- **Realistic but light.** Sunlight is one shadow map, redrawn only when something moves. The soft light, which bounces between the walls, is calculated once after an edit, in a worker, from points every 25 cm. Drawing a frame only looks up the result. Wood, tiles, plaster and sky are drawn in code, so there are no texture files.
+
+## Accuracy
+
+I do not have your ground truth, so I checked in four other ways.
+
+| Check | Result |
+|---|---|
+| Example: 6 rooms against the architect's own outlines, hidden in the DWG and not used by the app | 3 rooms within 0.01 m². The others are 0.05, 0.07 and 0.16 m² larger (that last outline leaves out a small box) |
+| Example: 15 doors and windows against the sizes in the symbol names | All match. One name gives the clear width (70), while the gap in the wall is 75 |
+| Two other architects: 11 room sizes written on their plans | All match to 0.01 m² |
+| 3D triangles against the 2D plan: the example and 131 edits of it (walls moved or made thicker) | 17,556 measurements, largest difference 0.13 mm |
+
+Renaming all 73 layers of the example to nonsense gives exactly the same result. I also tried 13 public drawings by other people, judged by eye: 8 came out well, 3 partly, and 2 not at all. 117 automatic tests cover the geometry on made-up flats, including the 2D and 3D match after edits.
+
+I read "gross" room area as the area between the inner faces of the walls, which matches the architect's outlines.
+
+## Performance
+
+Measured on the live site on 27 December 2026: MacBook with M1 chip, running on battery, Chrome 156 engine, home connection (the browser reported 10 Mbit/s).
+
+| What | Result | Target |
+|---|---|---|
+| First visit until the page shows | 1.1 s | 5 s |
+| Total download, everything included | about 0.53 MB | 10 MB |
+| Two house plans (107 and 134 m²), from file to 3D view | 0.8 and 1.0 s | |
+| A canteen of 880 m² (a 2.6 MB file): the same | 7.2 s | |
+| Turning the house plans, outside and in a room | 60 fps, 38 in 1 of 4 runs | 30 fps |
+| Turning the canteen | 27 to 35 fps | 30 fps |
+
+On battery, macOS itself slows the browser down: an empty WebGL canvas also got only 36 fps. A day earlier the canteen ran at 60 fps and was in 3D after 3.9 s. The app's own code needs about 2.5 ms per frame. I timed the frames while the model turned, and took the sizes from the browser's network data. For the times to the 3D view, the app's code was already in the cache.
+
+**Not measured:** a Windows laptop with ordinary integrated graphics, Safari, Edge and a real phone. I checked the phone layout in a phone-sized window only.
+
+## Known limits
+
+- **Heights are not in a floor plan.** The 2.60 m ceiling was given. Heights of doors, windows and parapets are my defaults, like the colours, the floors and the sun. The app says so.
+- A drawing with everything on one layer gives a poor result. Curved and single-line walls are not supported.
+- AutoCAD Architecture objects and linked files (XREF) cannot be read, and the app says so.
+- An open-plan living room and kitchen count as one room. A balcony needs a drawn edge.
+
+## What I cut, and why
+
+- **All stretch goals.** The time went to accuracy, the 2D and 3D match, and other drawing styles.
+- **Drawing a new wall.** Moving walls and changing their thickness had to be right first.
+- **Saving the DWG.** After a refresh the edited plan is back, but not the original lines, because the DWG is private.
+
+## What I would do next
+
+1. Tell walls apart when everything is on one layer.
+2. Remember a user's corrections for the next plan by the same architect.
+3. Place furniture from the symbols in the plan.
+
+## Working with AI
+
+I built this with Claude in stages, and checked each one on my own computer. Two things that went wrong:
+
+- **A rejected fix.** A light streak ran along a ceiling, and a wall had a pinkish patch. The AI blamed a lamp for both. Measured with the lamp off, the patch stayed: it was noise from too few light rays. Its first fix for the streak did not help when measured, so I dropped it. A softer lamp did.
+- **A flaw the AI could not see.** The floors flickered on my Mac, but not in the AI's own pictures, because its computer has no graphics card. My screenshot showed it: two surfaces lay at the same height.
