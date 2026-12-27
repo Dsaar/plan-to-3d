@@ -22,18 +22,19 @@ One model of the apartment drives both views. **Walls, parapets and openings are
 
 ## Accuracy
 
-I do not have your ground truth, so I checked in four other ways.
+I do not have your ground truth, so I checked in five other ways.
 
 | Check | Result |
 |---|---|
-| Example: 6 rooms against the architect's own outlines, hidden in the DWG and not used by the app | 3 rooms within 0.01 m². The others are 0.05, 0.07 and 0.16 m² larger (that last outline leaves out a small box) |
+| Example: 6 rooms against the architect's own outlines, in a second copy that the app ignores | 5 within 0.03 m², one 0.05 m² larger. Older, hidden outlines differ by up to 0.16 m² |
+| Example: 3 balconies against the same outlines | 0.23, 0.52 and 1.74 m² larger. Half of the last one is a niche that the architect leaves out |
 | Example: 15 doors and windows against the sizes in the symbol names | All match. One name gives the clear width (70), while the gap in the wall is 75 |
 | Two other architects: 11 room sizes written on their plans | All match to 0.01 m² |
 | 3D triangles against the 2D plan: the example and 131 edits of it (walls moved or made thicker) | 17,556 measurements, largest difference 0.13 mm |
 
-Renaming all 73 layers of the example to nonsense gives exactly the same result. I also tried 13 public drawings by other people, judged by eye: 8 came out well, 3 partly, and 2 not at all. 126 automatic tests cover the geometry on made-up flats, including the 2D and 3D match after edits.
+Renaming all 73 layers of the example to nonsense gives exactly the same result. I also tried 13 public drawings by other people, judged by eye: 8 came out well, 3 partly, and 2 not at all. 128 automatic tests cover the geometry on made-up flats, including the 2D and 3D match after edits.
 
-I read "gross" room area as the area between the inner faces of the walls, which matches the architect's outlines.
+**"Gross" room area:** I measure to the inner faces of the walls, as the architect's outlines do. That gives 89.47 m² for the six rooms. To the centre lines, it would be about 102 m².
 
 ## Performance
 
@@ -58,6 +59,7 @@ Other runs showed fewer frames, but so did an empty canvas in the same window (1
 - A drawing with everything on one layer gives a poor result. Curved and single-line walls are not supported.
 - AutoCAD Architecture objects and linked files (XREF) cannot be read, and the app says so.
 - An open-plan living room and kitchen count as one room. A balcony needs a drawn edge.
+- A plan larger than about 158 x 158 m, usually a wrong unit, gets simpler light.
 - Stairs, lifts and furniture are not built in 3D. The building around the apartment is plain grey walls.
 
 ## What I cut, and why

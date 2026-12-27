@@ -64,6 +64,18 @@ describe('following a ray', () => {
 	});
 });
 
+describe('the map of the building', () => {
+	it('refuses a plan that is far too big, such as one read in the wrong unit', () => {
+		const far = (metres: number) => [...ROOMS, wall(metres * 100, metres * 100, metres * 100 + 300, metres * 100 + 20)];
+		expect(() => tilesOf(far(100), true)).not.toThrow();
+		expect(() => tilesOf(far(500), true)).toThrow('of this size');
+	});
+
+	it('refuses a plan without any walls', () => {
+		expect(() => tilesOf([], true)).toThrow('of this size');
+	});
+});
+
 describe('the calculated light', () => {
 	const request = { sun: { x: -0.7, y: 0, up: Math.sqrt(0.51) }, sunColour: [7, 7, 7] as [number, number, number] };
 	const light = (hasWindow: boolean, hasRoof = true) => bake({

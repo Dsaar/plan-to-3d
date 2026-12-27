@@ -16,6 +16,8 @@ export const TILE = 5;
 const STEP = 10;
 /** Free space around the building, in tiles. */
 const MARGIN = 14;
+/** About 158 x 158 m, or 70 MB. An apartment needs less than 1 million tiles, so more than this means a wrong unit. */
+const MAX_TILES = 10_000_000;
 
 /** What a ray can end on. The number is also the index in the list of colours. */
 export const SURFACE = { sky: 0, ground: 1, wall: 2, wood: 3, stone: 4, door: 5, ceiling: 6, lamp: 7 } as const;
@@ -54,6 +56,8 @@ export function tilesOf(solids: Solid[], hasRoof: boolean): Tiles {
 	const min = { x: minX - MARGIN * TILE, y: minY - MARGIN * TILE };
 	const nx = Math.ceil((maxX - minX) / TILE) + 2 * MARGIN;
 	const ny = Math.ceil((maxY - minY) / TILE) + 2 * MARGIN;
+	// Stop before we ask for the memory. The building then keeps the even light of the open air (see daylight.ts).
+	if (!(nx * ny <= MAX_TILES)) throw new Error('The light cannot be calculated for a plan of this size.');
 	const tiles: Tiles = {
 		min, nx, ny,
 		solid: new Int32Array(nx * ny), floor: new Uint8Array(nx * ny), ceiling: new Uint8Array(nx * ny), door: new Uint8Array(nx * ny),

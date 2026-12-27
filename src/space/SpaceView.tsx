@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Model } from '../edit/model';
+import { allWalls, type Model } from '../edit/model';
 import { SMALL, useMedia } from '../panel/useMedia';
 import type { Selection } from '../view/pick';
 import { createStage, type Camera, type Picked, type Stage } from './stage';
@@ -11,8 +11,14 @@ interface Props {
 	onPick: (picked: Picked | null) => void;
 }
 
+/** Without walls there is nothing to build, and no size to place the camera with. When undo brings a wall back, the view starts again. */
+export default function SpaceView(props: Props) {
+	if (allWalls(props.model).length === 0) return <p className="no-space">There is nothing to show in 3D, because this plan has no walls.</p>;
+	return <Building {...props} />;
+}
+
 /** The 3D view. It shows the same model as the plan and passes on what the user clicks. */
-export default function SpaceView({ model, selection, onPick }: Props) {
+function Building({ model, selection, onPick }: Props) {
 	const containerRef = useRef<HTMLDivElement>(null);
 	const stageRef = useRef<Stage | null>(null);
 	const [chosen, setCamera] = useState<Camera>({ kind: 'around' });
