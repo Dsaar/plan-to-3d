@@ -19,12 +19,14 @@ Open the address it prints, usually http://localhost:5173, and choose a DWG file
 
 ## Use it
 
-- **Select** a wall, door, window or room in 2D or 3D. Its sizes are on the left, and you can change them there.
+- **Select** a wall, door, window or room in 2D or 3D. Its sizes are at the top of the side panel, and you can change them there.
 - **Move** a selected wall, door or window by dragging it in 2D, or with the arrow keys (1 cm, or 10 cm with Shift).
-- **Add** a door or window with the buttons at the top, then click a wall. Delete removes the selected one.
+- **Add** a door or window with the buttons on the plan, then click a wall. Delete removes the selected one.
+- **Start over** with the button next to the file name. It removes the plan from this browser.
 - **Undo** with Ctrl+Z (Cmd+Z on a Mac). Redo with Ctrl+Y or Shift+Ctrl+Z.
 - **Look around** in 3D: around, from above, or standing in a room.
-- **Read the warnings** on the left. They say what is a guess and what could not be read.
+- **Read the warnings** in the side panel. The number on the tab says how many need a look, and real problems stand in red above the tabs.
+- **Correct a wrong guess** in the Drawing tab: the unit, or which drawing in the file to use.
 
 ## Stages
 
@@ -35,7 +37,7 @@ Open the address it prints, usually http://localhost:5173, and choose a DWG file
 5. Edit the plan in 2D, with dimensions, undo and redo. The plan is kept in the browser, and the DWG never is.
 6. Show the same model in 3D: orbit, from above, or standing in a room. Selecting in one view highlights in the other.
 7. Realistic light and materials: sun and shadows, daylight that bounces through the rooms, wood and tiles, frames and skirting boards.
-8. Other architects: tested on 14 public drawings found on GitHub in other styles. Reads more kinds of lines, uses the doors to tell walls from fences and furniture, and says what it cannot read.
+8. Other architects: tested on 13 public drawings found on GitHub in other styles. Reads more kinds of lines, uses the doors to tell walls from fences and furniture, and says what it cannot read.
 9. Start screen, design document and measurements on the live site.
 
 ## How walls are found
@@ -62,6 +64,13 @@ Open the address it prints, usually http://localhost:5173, and choose a DWG file
 3. `src/edit/edits.ts`: every edit takes a model and returns a new one, or says why it cannot. A wall stops before it covers a door or runs into another wall.
 4. `src/edit/history.ts`: undo and redo go through whole models. One drag is one step.
 5. `src/edit/saved.ts`: keeps the plan in the browser's local storage. "Start over" removes it.
+
+## How the page is built
+
+1. `src/App.tsx`: holds the open plan and decides what a click or a key does.
+2. `src/panel/TopBar.tsx` and `Start.tsx`: the bar at the top, and the page before there is a plan.
+3. `src/panel/Panel.tsx`: the side panel. `Selected.tsx` is always on top, and `Rooms.tsx`, `Warnings.tsx` and `Drawing.tsx` are the tabs.
+4. `src/panel/sortWarnings.ts`: sorts the warnings into problems, guesses to check, and things that were not read. A warning it does not know counts as one to check.
 
 ## How the 3D view is built
 

@@ -38,19 +38,23 @@ export function zoomAt(view: View, at: Point, factor: number): View {
 	};
 }
 
-/** Free space around the plan, in pixels, for the sizes that stand beside the outer walls. */
-const MARGIN = 44;
+/**
+ * Free space around the plan, in pixels, for the sizes that stand beside the outer walls.
+ * There is more at the top and the bottom, because the buttons and the legend are there.
+ */
+const MARGIN = { side: 44, top: 84, bottom: 64 };
 
 export function fit(bounds: Bounds, width: number, height: number): View {
-	const free = (size: number) => Math.max(size - 2 * MARGIN, size * 0.7);
+	const free = (size: number, margins: number) => Math.max(size - margins, size * 0.7);
 	const scale = Math.min(
-		free(width) / Math.max(1, bounds.maxX - bounds.minX),
-		free(height) / Math.max(1, bounds.maxY - bounds.minY),
+		free(width, 2 * MARGIN.side) / Math.max(1, bounds.maxX - bounds.minX),
+		free(height, MARGIN.top + MARGIN.bottom) / Math.max(1, bounds.maxY - bounds.minY),
 	);
+	const middle = (MARGIN.top + height - MARGIN.bottom) / 2;
 	return {
 		scale,
 		offsetX: width / 2 - ((bounds.minX + bounds.maxX) / 2) * scale,
-		offsetY: height / 2 + ((bounds.minY + bounds.maxY) / 2) * scale,
+		offsetY: middle + ((bounds.minY + bounds.maxY) / 2) * scale,
 	};
 }
 

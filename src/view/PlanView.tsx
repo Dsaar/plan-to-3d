@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { Stroke } from '../dwg/flatten';
 import type { Point } from '../dwg/transform';
 import { allWalls, type Model } from '../edit/model';
@@ -25,6 +25,8 @@ interface Props {
 	onDrag: (from: Point, to: Point) => void;
 	onDrop: () => void;
 	onCancel: () => void;
+	/** Buttons that belong to the plan. They stand over it, next to "Show all". */
+	children: ReactNode;
 }
 
 /** A press that moves less than this many pixels is a click, not a drag. */
@@ -249,7 +251,10 @@ export function PlanView(props: Props) {
 	return (
 		<>
 			<canvas ref={canvasRef} aria-label="Floor plan" />
-			<button type="button" className="show-all" onClick={showAll}>Show all</button>
+			<div className="tools">
+				{props.children}
+				<button type="button" className="show-all" onClick={showAll}>Show all</button>
+			</div>
 		</>
 	);
 }

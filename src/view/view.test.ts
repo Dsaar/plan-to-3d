@@ -3,10 +3,12 @@ import { fit, keepMiddle, mainBounds, pan, toDrawing, toScreen, zoomAt } from '.
 
 const bounds = { minX: -500, minY: 100, maxX: 500, maxY: 700 };
 
-it('fits the drawing to the middle of the screen', () => {
-	const middle = toScreen(fit(bounds, 800, 600), { x: 0, y: 400 });
-	expect(middle.x).toBeCloseTo(400);
-	expect(middle.y).toBeCloseTo(300);
+it('fits the drawing to the middle of the free space, between the buttons and the legend', () => {
+	const view = fit(bounds, 800, 600);
+	const [topLeft, bottomRight] = [toScreen(view, { x: -500, y: 700 }), toScreen(view, { x: 500, y: 100 })];
+	expect(topLeft.x).toBeCloseTo(800 - bottomRight.x);
+	expect(topLeft.y - 84).toBeCloseTo(600 - 64 - bottomRight.y);
+	expect(topLeft.y).toBeGreaterThanOrEqual(84);
 });
 
 it('leaves room around the plan for the sizes beside the outer walls', () => {

@@ -31,7 +31,7 @@ I do not have your ground truth, so I checked in four other ways.
 | Two other architects: 11 room sizes written on their plans | All match to 0.01 m² |
 | 3D triangles against the 2D plan: the example and 131 edits of it (walls moved or made thicker) | 17,556 measurements, largest difference 0.13 mm |
 
-Renaming all 73 layers of the example to nonsense gives exactly the same result. I also tried 13 public drawings by other people, judged by eye: 8 came out well, 3 partly, and 2 not at all. 118 automatic tests cover the geometry on made-up flats, including the 2D and 3D match after edits.
+Renaming all 73 layers of the example to nonsense gives exactly the same result. I also tried 13 public drawings by other people, judged by eye: 8 came out well, 3 partly, and 2 not at all. 125 automatic tests cover the geometry on made-up flats, including the 2D and 3D match after edits.
 
 I read "gross" room area as the area between the inner faces of the walls, which matches the architect's outlines.
 
