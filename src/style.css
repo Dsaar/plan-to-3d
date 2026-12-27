@@ -96,6 +96,37 @@ button.bad {
 	color: var(--bad);
 }
 
+button.danger {
+	background: var(--bad);
+	border-color: var(--bad);
+	color: #fff;
+}
+
+button.danger:hover {
+	background: #8f1d14;
+}
+
+/* Icons are drawn as lines. The colour comes from the icon itself. */
+.icon {
+	flex: none;
+	margin-right: 7px;
+	vertical-align: -3px;
+	fill: none;
+	stroke-width: 2.2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+/* A button with only an icon. */
+.square {
+	width: 36px;
+	padding: 0;
+}
+
+.square .icon {
+	margin: 0;
+}
+
 .link {
 	min-height: 0;
 	padding: 0;
@@ -162,6 +193,8 @@ header {
 }
 
 h1 {
+	display: flex;
+	align-items: center;
 	font-size: 16px;
 	white-space: nowrap;
 }
@@ -223,22 +256,131 @@ h1 {
 .start {
 	display: flex;
 	flex: 1;
-	align-items: center;
-	justify-content: center;
+	min-height: 0;
+	overflow-y: auto;
 	padding: 24px;
 	background: #e4e9ec;
 	font-size: 15px;
+	text-align: center;
+}
+
+/* Auto margins put it in the middle, and on a low screen it can still scroll to the top. */
+.start>div {
+	width: 100%;
+	max-width: 720px;
+	margin: auto;
 }
 
 .start h2 {
-	font-size: 24px;
-	line-height: 1.3;
+	margin-bottom: 8px;
+	font-size: 34px;
+	line-height: 1.15;
+}
+
+.start h2+p {
+	font-size: 17px;
+}
+
+/* One height for both states, so the page does not jump when the reading starts. */
+.drop {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 14px;
+	min-height: 300px;
+	margin: 28px 0;
+	padding: 32px 24px;
+	border: 2px dashed #8b9aab;
+	border-radius: 16px;
+	background: #fff;
+}
+
+.drop.over {
+	border-style: solid;
+	border-color: var(--accent);
+	background: #eaf0fe;
+}
+
+.drop h3 {
+	font-size: 20px;
+	overflow-wrap: anywhere;
+}
+
+.drop p {
+	font-size: 14px;
+	color: var(--quiet);
+}
+
+.drop .button {
+	min-height: 48px;
+	padding: 0 24px;
+	font-size: 16px;
+	font-weight: 600;
+}
+
+.drop>.icon {
+	margin: 0;
+	color: var(--accent);
+	stroke-width: 1.5;
+}
+
+.drop progress {
+	width: min(280px, 100%);
+	accent-color: var(--accent);
 }
 
 .start ol {
-	max-width: 440px;
-	margin: 12px 0 20px;
-	padding-left: 20px;
+	display: flex;
+	gap: 24px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	text-align: left;
+}
+
+.start li {
+	flex: 1;
+}
+
+.start li b {
+	display: block;
+}
+
+/* A finger cannot drop a file. */
+@media (hover: none) {
+	.for-mouse {
+		display: none;
+	}
+}
+
+/* The question before something that cannot be undone */
+
+dialog {
+	width: min(440px, calc(100% - 32px));
+	padding: 24px;
+	border: 0;
+	border-radius: 14px;
+	color: inherit;
+	box-shadow: 0 20px 60px #17202b59;
+}
+
+dialog::backdrop {
+	background: #17202b80;
+}
+
+dialog h2 {
+	margin-bottom: 8px;
+	font-size: 20px;
+	line-height: 1.25;
+}
+
+dialog form {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: 20px;
 }
 
 /* The side panel */
@@ -636,6 +778,15 @@ summary {
 
 /* A phone: the views above the panel, and one view at a time. */
 @media (max-width: 700px) {
+	.start h2 {
+		font-size: 26px;
+	}
+
+	.start ol {
+		flex-direction: column;
+		gap: 12px;
+	}
+
 	header {
 		flex-wrap: wrap;
 		justify-content: space-between;

@@ -10,6 +10,7 @@ import { formatCm } from '../view/dimensions';
 import type { Selection } from '../view/pick';
 import { nameOf, roomsBeside } from '../view/rooms';
 import { Field } from './Field';
+import { Icon } from './Icon';
 
 type OnEdit = (edit: (model: Model) => Edited) => void;
 
@@ -60,7 +61,9 @@ function WallDetails({ wall, isParapet, beside, onEdit }: { wall: EditWall; isPa
 			</dl>
 			<Field label="Thickness" unit="cm" value={formatCm(thickness)} onCommit={(text) => onEdit((m) => setThickness(m, id, toNumber(text)))} />
 			<p className="hint">Drag it to move it, or use the arrow keys: 1 cm, with Shift 10 cm.</p>
-			<button type="button" className="bad" onClick={() => onEdit((m) => removeWall(m, id))}>Delete {isParapet ? 'parapet' : 'wall'}</button>
+			<button type="button" className="bad" onClick={() => onEdit((m) => removeWall(m, id))}>
+				<Icon name="bin" />Delete {isParapet ? 'parapet' : 'wall'}
+			</button>
 		</>
 	);
 }
@@ -87,7 +90,9 @@ function OpeningDetails({ wall, opening, beside, onEdit }: { wall: EditWall; ope
 				In 3D it goes from {bottom} to {top} cm above the floor. That is our default, because the plan does not give heights.
 			</p>
 			<p className="hint">Drag it along the wall, or use the arrow keys. The blue sizes show the free wall on both sides.</p>
-			<button type="button" className="bad" onClick={() => onEdit((m) => removeOpening(m, id))}>Delete {KIND_NAMES[kind].toLowerCase()}</button>
+			<button type="button" className="bad" onClick={() => onEdit((m) => removeOpening(m, id))}>
+				<Icon name="bin" />Delete {KIND_NAMES[kind].toLowerCase()}
+			</button>
 		</>
 	);
 }

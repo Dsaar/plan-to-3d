@@ -4,17 +4,20 @@ import type { Point } from './dwg/transform';
 import { addOpening, dragItem, removeOpening, removeWall } from './edit/edits';
 import { allWalls, findWall, startModel } from './edit/model';
 import { useEditor } from './edit/useEditor';
+import { Ask, type Question } from './panel/Ask';
 import type { ReadDrawing, Shown } from './panel/Drawing';
+import { Icon } from './panel/Icon';
 import { Legend } from './panel/Legend';
 import { Panel } from './panel/Panel';
 import { Start } from './panel/Start';
 import { TopBar, type Views } from './panel/TopBar';
 import { warningsFor } from './panel/sortWarnings';
+import { useFileDrop } from './panel/useFileDrop';
 import type { Choices } from './plan/recognise';
 import { local } from './plan/walls';
 import { readFile } from './readFile';
 import type { Picked } from './space/stage';
-import { gripOf } from './view/draw';
+import { COLOURS, gripOf } from './view/draw';
 import { pickAt } from './view/pick';
 import { PlanView } from './view/PlanView';
 import { wallAt } from './view/wallAt';
@@ -38,7 +41,10 @@ export function App() {
   const editor = useEditor();
   const [drawing, setDrawing] = useState<ReadDrawing | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  /** The name of the file that is being read. */
+  const [reading, setReading] = useState<string | null>(null);
+  /** What we ask before going on. Null = nothing. */
+  const [question, setQuestion] = useState<Question | null>(null);
   const [shown, setShown] = useState<Shown>({ lines: true, dimensions: true, layer: null });
   /** What the next click on a wall adds. */
   const [placing, setPlacing] = useState<'door' | 'window' | null>(null);
@@ -46,15 +52,31 @@ export function App() {
   /** Once opened, the 3D view stays, so it is still at the same spot when a phone switches back to it. */
   const [usesSpace, setUsesSpace] = useState(views !== 'plan');
   const { opened, model, selection } = editor;
+  const busy = reading !== null;
+  const openFile = (file: File) => read(file, {});
+  // Only on the start page. With a plan open, a file dropped by accident should not replace it.
+  const isOver = useFileDrop(opened || busy ? null : openFile);
 
-  async function read(file: File, choices: Choices) {
-    if (editor.isChanged && !confirm('This reads the drawing from the start and drops your changes. Go on?')) return;
-    setBusy(true);
+  function read(file: File, choices: Choices) {
+    if (!editor.isChanged) {
+      void readNow(file, choices);
+      return;
+    }
+    setQuestion({
+      title: 'Discard your changes?',
+      text: 'Reading a drawing starts from the beginning. Your changes to this plan will be gone, and undo cannot bring them back.',
+      action: 'Discard my changes',
+      onYes: () => void readNow(file, choices),
+    });
+  }
+
+  async function readNow(file: File, choices: Choices) {
+    setReading(file.name);
     setError(null);
     // Fetch the 3D part while the drawing is being read.
     void loadSpace();
     const reply = await readFile(file, choices);
-    setBusy(false);
+    setReading(null);
     if (!reply.ok) {
       setError(reply.error);
       return;
@@ -67,10 +89,16 @@ export function App() {
   }
 
   function startOver() {
-    if (!confirm('This removes the plan and your changes from this browser. Go on?')) return;
-    editor.close();
-    setDrawing(null);
-    setPlacing(null);
+    setQuestion({
+      title: 'Remove this plan?',
+      text: 'The plan and your changes will be removed from this browser, and undo cannot bring them back. Your DWG file stays where it is.',
+      action: 'Remove the plan',
+      onYes: () => {
+        editor.close();
+        setDrawing(null);
+        setPlacing(null);
+      },
+    });
   }
 
   /** A click in either view. In 2D it can be a little off, and in 3D it hits something or nothing. */
@@ -110,7 +138,8 @@ export function App() {
   }
 
   function onKey(event: KeyboardEvent) {
-    if (!model || busy || (event.target as HTMLElement).closest('input, select')) return;
+    // Esc closes a dialog, and should not also change what is selected behind it.
+    if (!model || busy || question || (event.target as HTMLElement).closest('input, select')) return;
     const key = event.key.toLowerCase();
     if (event.metaKey || event.ctrlKey) {
       if (key === 'z') (event.shiftKey ? editor.redo : editor.undo)();
@@ -143,11 +172,10 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const openFile = (file: File) => void read(file, {});
   return (
     <div className="app">
       <header>
-        <h1>Plan to 3D</h1>
+        <h1><Icon name="logo" size={22} colour="#1d4ed8" />Plan to 3D</h1>
         {!busy && <TopBar editor={editor} views={views} onViews={show} onFile={openFile} onStartOver={startOver} />}
       </header>
       {error && (
@@ -155,14 +183,14 @@ export function App() {
           Could not read this file: {error} <button type="button" onClick={() => setError(null)}>Close</button>
         </p>
       )}
-      {busy || !opened || !model ? <Start busy={busy} onFile={openFile} /> : (
+      {busy || !opened || !model ? <Start reading={reading} isOver={isOver} onFile={openFile} /> : (
         <div className="work">
           <Panel
             editor={editor}
             drawing={drawing}
             shown={shown}
             onShown={setShown}
-            onChoices={(change) => drawing && void read(drawing.file, { ...drawing.choices, ...change })}
+            onChoices={(change) => drawing && read(drawing.file, { ...drawing.choices, ...change })}
           />
           <main className="views">
             <div className="plan" hidden={views === 'space'}>
@@ -182,8 +210,14 @@ export function App() {
                 onCancel={() => editor.finishPreview(false)}
               >
                 {(['door', 'window'] as const).map((kind) => (
-                  <button key={kind} type="button" aria-pressed={placing === kind} onClick={() => setPlacing(placing === kind ? null : kind)}>
-                    Add {kind}
+                  <button
+                    key={kind}
+                    type="button"
+                    aria-label={`Add ${kind}`}
+                    aria-pressed={placing === kind}
+                    onClick={() => setPlacing(placing === kind ? null : kind)}
+                  >
+                    <Icon name="plus" colour={placing === kind ? undefined : COLOURS[kind]} />{kind === 'door' ? 'Door' : 'Window'}
                   </button>
                 ))}
               </PlanView>
@@ -206,6 +240,7 @@ export function App() {
           </main>
         </div>
       )}
+      {question && <Ask question={question} onClose={() => setQuestion(null)} />}
     </div>
   );
 }

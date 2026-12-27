@@ -1,4 +1,5 @@
 import type { useEditor } from '../edit/useEditor';
+import { Icon } from './Icon';
 import { OpenButton } from './OpenButton';
 
 export type Views = 'plan' | 'both' | 'space';
@@ -34,8 +35,12 @@ export function TopBar({ editor, views, onViews, onFile, onStartOver }: Props) {
 				))}
 			</div>
 			<div className="actions">
-				<button type="button" onClick={editor.undo} disabled={!editor.canUndo}>Undo</button>
-				<button type="button" onClick={editor.redo} disabled={!editor.canRedo}>Redo</button>
+				<button type="button" className="square" aria-label="Undo" title="Undo" onClick={editor.undo} disabled={!editor.canUndo}>
+					<Icon name="undo" size={18} />
+				</button>
+				<button type="button" className="square" aria-label="Redo" title="Redo" onClick={editor.redo} disabled={!editor.canRedo}>
+					<Icon name="redo" size={18} />
+				</button>
 				{isChanged && (
 					<button type="button" onClick={() => editor.apply(() => ({ model: opened.original, notice: null }))}>Back to the original</button>
 				)}
