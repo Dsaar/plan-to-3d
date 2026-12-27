@@ -127,6 +127,8 @@ export function createStage(
 	scene.add(building, shine, highlight, names);
 
 	const camera = new PerspectiveCamera();
+	/** Where we put the camera. While it is still there, the user has not turned or zoomed. */
+	const placed = new Vector3();
 	const controls = new OrbitControls(camera, renderer.domElement);
 	controls.enableDamping = true;
 	controls.dampingFactor = 0.12;
@@ -172,10 +174,11 @@ export function createStage(
 			child.visible = !isInside || (child as Mesh).material !== GHOST;
 		});
 		if (stale.model || stale.camera) measureNames();
-		stale = { model: false, selection: false, camera: false };
 
 		// After a turn the view glides on for a moment. This also asks for the next frame.
 		controls.update();
+		if (stale.camera) placed.copy(camera.position);
+		stale = { model: false, selection: false, camera: false };
 		setDepth();
 		renderer.render(scene, camera);
 		labels.render(scene, camera);
@@ -351,6 +354,8 @@ export function createStage(
 		renderer.setSize(width, height);
 		labels.setSize(width, height);
 		setField();
+		// Show the whole apartment again, but never take away a view that the user chose.
+		if (camera.position.distanceTo(placed) < 1e-6) stale.camera = true;
 		redraw();
 	});
 	resize.observe(container);

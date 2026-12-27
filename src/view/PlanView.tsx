@@ -7,7 +7,7 @@ import { cornersOf } from '../plan/walls';
 import { dimensionsOf, drawDimensions, overlaps, type Box } from './dimensions';
 import { gripOf, planLayers, roomTexts, strokesPath, type Grip, type RoomText } from './draw';
 import { pickAt, type Selection } from './pick';
-import { fit, mainBounds, pan, toDrawing, toScreen, zoomAt, type View } from './view';
+import { fit, keepMiddle, mainBounds, pan, toDrawing, toScreen, zoomAt, type Size, type View } from './view';
 
 interface Props {
 	model: Model;
@@ -41,6 +41,10 @@ export function PlanView(props: Props) {
 	// The camera lives in a ref, not in state: it changes on every mouse move
 	// and only the canvas needs to know, so React should not re-render.
 	const viewRef = useRef<View | null>(null);
+	/** The space that this view was made for. */
+	const sizeRef = useRef<Size>({ width: 0, height: 0 });
+	/** The user zoomed or panned. Until then, the whole plan has to stay in view. */
+	const isMovedRef = useRef(false);
 	const redrawRef = useRef(() => { });
 	// The pointer handlers below are attached once, and look up the current props here.
 	// Attaching them again for each new model would interrupt a drag.
@@ -85,7 +89,13 @@ export function PlanView(props: Props) {
 			const ratio = window.devicePixelRatio || 1;
 			canvas.width = width * ratio;
 			canvas.height = height * ratio;
-			const view = (viewRef.current ??= fit(bounds, width, height));
+			const before = sizeRef.current;
+			const isResized = width !== before.width || height !== before.height;
+			let view = viewRef.current;
+			if (!view || (isResized && !isMovedRef.current)) view = fit(bounds, width, height);
+			else if (isResized) view = keepMiddle(view, before, { width, height });
+			viewRef.current = view;
+			sizeRef.current = { width, height };
 
 			context.setTransform(
 				view.scale * ratio, 0,
@@ -147,6 +157,7 @@ export function PlanView(props: Props) {
 		const slackOf = (event: PointerEvent) => (event.pointerType === 'touch' ? SLACK.touch : SLACK.mouse);
 		const change = (update: (view: View) => View) => {
 			if (viewRef.current) viewRef.current = update(viewRef.current);
+			isMovedRef.current = true;
 			redrawRef.current();
 		};
 		const isOnSelected = (event: PointerEvent): boolean => {
@@ -231,6 +242,7 @@ export function PlanView(props: Props) {
 
 	function showAll() {
 		viewRef.current = null;
+		isMovedRef.current = false;
 		redrawRef.current();
 	}
 

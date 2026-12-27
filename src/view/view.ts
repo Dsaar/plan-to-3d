@@ -54,6 +54,16 @@ export function fit(bounds: Bounds, width: number, height: number): View {
 	};
 }
 
+export interface Size {
+	width: number;
+	height: number;
+}
+
+/** The space for the plan got bigger or smaller. What was in its middle stays in the middle, at the same scale. */
+export function keepMiddle(view: View, before: Size, after: Size): View {
+	return pan(view, (after.width - before.width) / 2, (after.height - before.height) / 2);
+}
+
 /**
  * The area that holds the drawing. Real files sometimes have a stray line far
  * away, which would shrink the plan to a dot. So if the outermost 0.5% of

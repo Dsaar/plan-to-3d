@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { fit, mainBounds, toScreen, zoomAt } from './view';
+import { fit, keepMiddle, mainBounds, pan, toDrawing, toScreen, zoomAt } from './view';
 
 const bounds = { minX: -500, minY: 100, maxX: 500, maxY: 700 };
 
@@ -22,6 +22,17 @@ it('keeps the point under the cursor in place while zooming', () => {
 	const after = toScreen(zoomAt(view, cursor, 2.5), point);
 	expect(after.x).toBeCloseTo(cursor.x);
 	expect(after.y).toBeCloseTo(cursor.y);
+});
+
+it('keeps the middle and the scale when the space for the plan changes', () => {
+	const before = { width: 1120, height: 846 };
+	const after = { width: 390, height: 500 };
+	const chosen = pan(zoomAt(fit(bounds, before.width, before.height), { x: 300, y: 200 }, 3), 40, -25);
+	const resized = keepMiddle(chosen, before, after);
+	const middle = toDrawing(chosen, { x: before.width / 2, y: before.height / 2 });
+	expect(toScreen(resized, middle).x).toBeCloseTo(after.width / 2);
+	expect(toScreen(resized, middle).y).toBeCloseTo(after.height / 2);
+	expect(resized.scale).toBe(chosen.scale);
 });
 
 it('ignores a stray point far away', () => {
