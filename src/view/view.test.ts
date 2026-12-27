@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { fit, keepMiddle, mainBounds, pan, toDrawing, toScreen, zoomAt } from './view';
+import { fit, keepMiddle, mainBounds, pan, reveal, toDrawing, toScreen, zoomAt } from './view';
 
 const bounds = { minX: -500, minY: 100, maxX: 500, maxY: 700 };
 
@@ -35,6 +35,17 @@ it('keeps the middle and the scale when the space for the plan changes', () => {
 	expect(toScreen(resized, middle).x).toBeCloseTo(after.width / 2);
 	expect(toScreen(resized, middle).y).toBeCloseTo(after.height / 2);
 	expect(resized.scale).toBe(chosen.scale);
+});
+
+it('brings a point that went out of sight back, and moves nothing when it is in sight', () => {
+	const size = { width: 390, height: 440 };
+	const view = fit(bounds, size.width, size.height);
+	expect(reveal(view, { x: 0, y: 400 }, size)).toEqual(view);
+	const below = toDrawing(view, { x: 200, y: 700 });
+	const revealed = reveal(view, below, size);
+	expect(toScreen(revealed, below).y).toBeCloseTo(440 - 64);
+	expect(toScreen(revealed, below).x).toBeCloseTo(200);
+	expect(revealed.scale).toBe(view.scale);
 });
 
 it('ignores a stray point far away', () => {

@@ -7,7 +7,7 @@ import { cornersOf } from '../plan/walls';
 import { dimensionsOf, drawDimensions, overlaps, type Box } from './dimensions';
 import { gripOf, planLayers, roomTexts, strokesPath, type Grip, type RoomText } from './draw';
 import { pickAt, type Selection } from './pick';
-import { fit, keepMiddle, mainBounds, pan, toDrawing, toScreen, zoomAt, type Size, type View } from './view';
+import { fit, keepMiddle, mainBounds, pan, reveal, toDrawing, toScreen, zoomAt, type Size, type View } from './view';
 
 interface Props {
 	model: Model;
@@ -95,7 +95,11 @@ export function PlanView(props: Props) {
 			const isResized = width !== before.width || height !== before.height;
 			let view = viewRef.current;
 			if (!view || (isResized && !isMovedRef.current)) view = fit(bounds, width, height);
-			else if (isResized) view = keepMiddle(view, before, { width, height });
+			else if (isResized) {
+				view = keepMiddle(view, before, { width, height });
+				// On a phone, tapping an element opens the sheet, which takes space away from the plan.
+				if (grip) view = reveal(view, grip.at, { width, height });
+			}
 			viewRef.current = view;
 			sizeRef.current = { width, height };
 

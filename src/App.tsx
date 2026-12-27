@@ -13,6 +13,7 @@ import { Start } from './panel/Start';
 import { TopBar, type Views } from './panel/TopBar';
 import { warningsFor } from './panel/sortWarnings';
 import { useFileDrop } from './panel/useFileDrop';
+import { SHEET, SMALL, useMedia } from './panel/useMedia';
 import type { Choices } from './plan/recognise';
 import { local } from './plan/walls';
 import { readFile } from './readFile';
@@ -27,9 +28,6 @@ const loadSpace = () => import('./space/SpaceView').catch(() => ({
   default: () => <p className="no-space">The 3D part could not be loaded. Check the connection and refresh the page.</p>,
 }));
 const SpaceView = lazy(loadSpace);
-
-/** On a phone, two views would both be too small. */
-const isNarrow = () => window.matchMedia('(max-width: 700px)').matches;
 
 const NO_STROKES: Stroke[] = [];
 const ARROWS: Record<string, Point> = {
@@ -48,9 +46,18 @@ export function App() {
   const [shown, setShown] = useState<Shown>({ lines: true, dimensions: true, layer: null });
   /** What the next click on a wall adds. */
   const [placing, setPlacing] = useState<'door' | 'window' | null>(null);
-  const [views, setViews] = useState<Views>(() => (isNarrow() ? 'plan' : 'both'));
+  const isSmall = useMedia(SMALL);
+  const isSheet = useMedia(SHEET);
+  /** On a phone: a tab of the panel is open. */
+  const [isBrowsing, setIsBrowsing] = useState(false);
+  const [chosenViews, setViews] = useState<Views>('both');
+  // On a phone, two views would both be too small.
+  const views = isSmall && chosenViews === 'both' ? 'plan' : chosenViews;
   /** Once opened, the 3D view stays, so it is still at the same spot when a phone switches back to it. */
   const [usesSpace, setUsesSpace] = useState(views !== 'plan');
+  useEffect(() => {
+    if (views !== 'plan') setUsesSpace(true);
+  }, [views]);
   const { opened, model, selection } = editor;
   const busy = reading !== null;
   const openFile = (file: File) => read(file, {});
@@ -104,6 +111,7 @@ export function App() {
   /** A click in either view. In 2D it can be a little off, and in 3D it hits something or nothing. */
   function onPlanClick(at: Point, slack: number) {
     if (!model) return;
+    setIsBrowsing(false);
     if (!placing) {
       editor.select(pickAt(model, at, slack));
       return;
@@ -114,6 +122,7 @@ export function App() {
   }
 
   function onSpaceClick(picked: Picked | null) {
+    setIsBrowsing(false);
     if (!placing) editor.select(picked?.element ?? null);
     else if (picked?.element.kind === 'wall') place(picked.element.id, picked.at);
   }
@@ -126,11 +135,6 @@ export function App() {
     setPlacing(null);
   }
 
-  function show(next: Views) {
-    setViews(next);
-    if (next !== 'plan') setUsesSpace(true);
-  }
-
   function removeSelected() {
     if (!selection || selection.kind === 'room') return;
     const remove = selection.kind === 'wall' ? removeWall : removeOpening;
@@ -138,8 +142,8 @@ export function App() {
   }
 
   function onKey(event: KeyboardEvent) {
-    // Esc closes a dialog, and should not also change what is selected behind it.
-    if (!model || busy || question || (event.target as HTMLElement).closest('input, select')) return;
+    // Esc closes a dialog or the menu, and should not also change what is selected behind it.
+    if (!model || busy || document.querySelector('dialog[open]') || (event.target as HTMLElement).closest('input, select')) return;
     const key = event.key.toLowerCase();
     if (event.metaKey || event.ctrlKey) {
       if (key === 'z') (event.shiftKey ? editor.redo : editor.undo)();
@@ -173,10 +177,12 @@ export function App() {
   });
 
   return (
-    <div className="app">
+    <div className={`app${isSmall ? ' small' : ''}${isSheet ? ' sheet' : ''}`}>
       <header>
         <h1><Icon name="logo" size={22} colour="#1d4ed8" />Plan to 3D</h1>
-        {!busy && <TopBar editor={editor} views={views} onViews={show} onFile={openFile} onStartOver={startOver} />}
+        {!busy && (
+          <TopBar editor={editor} views={views} isSmall={isSmall} onViews={setViews} onFile={openFile} onStartOver={startOver} />
+        )}
       </header>
       {error && (
         <p role="alert">
@@ -189,6 +195,9 @@ export function App() {
             editor={editor}
             drawing={drawing}
             shown={shown}
+            isSheet={isSheet}
+            isBrowsing={isBrowsing}
+            onBrowse={setIsBrowsing}
             onShown={setShown}
             onChoices={(change) => drawing && read(drawing.file, { ...drawing.choices, ...change })}
           />

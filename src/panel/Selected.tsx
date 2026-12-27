@@ -17,10 +17,17 @@ type OnEdit = (edit: (model: Model) => Edited) => void;
 const KIND_NAMES: Record<Opening['kind'], string> = { door: 'Door', window: 'Window', passage: 'Open gap' };
 
 /** The exact measurements of whatever is selected, and the ways to change it. */
-export function Selected({ model, selection, onEdit }: { model: Model; selection: Selection | null; onEdit: OnEdit }) {
+export function Selected({ model, selection, onEdit, children }: {
+	model: Model;
+	selection: Selection | null;
+	onEdit: OnEdit;
+	/** Buttons for the corner. */
+	children?: ReactNode;
+}) {
 	return (
 		<section className="selected">
-			<small>Selected</small>
+			<small className="what">Selected</small>
+			{children}
 			<Details model={model} selection={selection} onEdit={onEdit} />
 		</section>
 	);
@@ -60,7 +67,7 @@ function WallDetails({ wall, isParapet, beside, onEdit }: { wall: EditWall; isPa
 				<Beside rooms={beside} />
 			</dl>
 			<Field label="Thickness" unit="cm" value={formatCm(thickness)} onCommit={(text) => onEdit((m) => setThickness(m, id, toNumber(text)))} />
-			<p className="hint">Drag it to move it, or use the arrow keys: 1 cm, with Shift 10 cm.</p>
+			<p className="hint">Drag it to move it<span className="for-mouse">, or use the arrow keys: 1 cm, with Shift 10 cm</span>.</p>
 			<button type="button" className="bad" onClick={() => onEdit((m) => removeWall(m, id))}>
 				<Icon name="bin" />Delete {isParapet ? 'parapet' : 'wall'}
 			</button>
@@ -89,7 +96,7 @@ function OpeningDetails({ wall, opening, beside, onEdit }: { wall: EditWall; ope
 			<p className="hint">
 				In 3D it goes from {bottom} to {top} cm above the floor. That is our default, because the plan does not give heights.
 			</p>
-			<p className="hint">Drag it along the wall, or use the arrow keys. The blue sizes show the free wall on both sides.</p>
+			<p className="hint">Drag it along the wall<span className="for-mouse">, or use the arrow keys</span>. The blue sizes show the free wall on both sides.</p>
 			<button type="button" className="bad" onClick={() => onEdit((m) => removeOpening(m, id))}>
 				<Icon name="bin" />Delete {KIND_NAMES[kind].toLowerCase()}
 			</button>

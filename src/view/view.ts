@@ -68,6 +68,14 @@ export function keepMiddle(view: View, before: Size, after: Size): View {
 	return pan(view, (after.width - before.width) / 2, (after.height - before.height) / 2);
 }
 
+/** Moves the view just far enough to see this point, if it is out of sight or under the buttons. */
+export function reveal(view: View, point: Point, { width, height }: Size): View {
+	const { x, y } = toScreen(view, point);
+	// In a very small space, the middle is the best there is.
+	const inside = (at: number, from: number, to: number) => (from > to ? (from + to) / 2 : Math.min(to, Math.max(from, at)));
+	return pan(view, inside(x, MARGIN.side, width - MARGIN.side) - x, inside(y, MARGIN.top, height - MARGIN.bottom) - y);
+}
+
 /**
  * The area that holds the drawing. Real files sometimes have a stray line far
  * away, which would shrink the plan to a dot. So if the outermost 0.5% of

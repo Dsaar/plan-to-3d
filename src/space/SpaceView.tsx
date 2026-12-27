@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Model } from '../edit/model';
+import { SMALL, useMedia } from '../panel/useMedia';
 import type { Selection } from '../view/pick';
 import { createStage, type Camera, type Picked, type Stage } from './stage';
 
@@ -16,6 +17,7 @@ export default function SpaceView({ model, selection, onPick }: Props) {
 	const stageRef = useRef<Stage | null>(null);
 	const [chosen, setCamera] = useState<Camera>({ kind: 'around' });
 	const [failed, setFailed] = useState(false);
+	const isSmall = useMedia(SMALL);
 	// The stage is made once, so it looks up the current handler here.
 	const onPickRef = useRef(onPick);
 	useEffect(() => {
@@ -51,9 +53,12 @@ export default function SpaceView({ model, selection, onPick }: Props) {
 			<div className="space-canvas" ref={containerRef} aria-label="3D view" />
 			<div className="tools">
 				<button type="button" aria-pressed={camera.kind === 'around'} onClick={() => setCamera({ kind: 'around' })}>Around</button>
-				<button type="button" aria-pressed={camera.kind === 'above'} onClick={() => setCamera({ kind: 'above' })}>From above</button>
+				<button type="button" aria-pressed={camera.kind === 'above'} onClick={() => setCamera({ kind: 'above' })}>
+					{isSmall ? 'Above' : 'From above'}
+				</button>
 				<select
 					aria-label="Stand in a room"
+					className={roomId && 'primary'}
 					value={roomId}
 					onChange={(event) => setCamera(event.target.value ? { kind: 'inside', roomId: event.target.value } : { kind: 'around' })}
 				>
@@ -61,6 +66,8 @@ export default function SpaceView({ model, selection, onPick }: Props) {
 					{rooms.map(({ id, name, kind }) => <option key={id} value={id}>{name ?? (kind === 'balcony' ? 'Balcony' : 'Room')}</option>)}
 				</select>
 			</div>
+			{/* The key starts the fading again in each room. */}
+			{roomId && <p key={roomId} className="look-around">Drag to look around</p>}
 		</>
 	);
 }

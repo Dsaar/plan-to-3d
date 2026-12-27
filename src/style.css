@@ -81,6 +81,7 @@ button:disabled {
 }
 
 .primary,
+select.primary,
 button[aria-pressed='true'] {
 	background: var(--accent);
 	border-color: var(--accent);
@@ -381,6 +382,37 @@ dialog form {
 	justify-content: flex-end;
 	gap: 8px;
 	margin-top: 20px;
+}
+
+/* The menu hangs under its button. */
+.menu {
+	width: min(300px, calc(100% - 20px));
+	margin: 60px 10px;
+	padding: 0;
+}
+
+.menu>div {
+	display: grid;
+	gap: 8px;
+	padding: 14px;
+}
+
+.menu b,
+.menu small {
+	display: block;
+	overflow-wrap: anywhere;
+}
+
+.menu small {
+	margin-bottom: 4px;
+}
+
+.menu .bad {
+	color: var(--bad);
+}
+
+.menu .button {
+	justify-content: center;
 }
 
 /* The side panel */
@@ -697,6 +729,27 @@ summary {
 	max-width: 170px;
 }
 
+/* Shows for a moment after you step into a room. */
+.look-around {
+	position: absolute;
+	bottom: 44px;
+	left: 50%;
+	transform: translateX(-50%);
+	padding: 8px 14px;
+	border-radius: 20px;
+	background: #17202bcc;
+	color: #fff;
+	white-space: nowrap;
+	pointer-events: none;
+	animation: fade-out 1s 4s forwards;
+}
+
+@keyframes fade-out {
+	to {
+		opacity: 0;
+	}
+}
+
 .show-all {
 	margin-left: auto;
 }
@@ -724,6 +777,9 @@ summary {
 
 /* Lies over the views, but clicks go through it. */
 .notice {
+	display: flex;
+	align-items: center;
+	gap: 12px;
 	position: absolute;
 	bottom: 44px;
 	left: 50%;
@@ -743,7 +799,6 @@ summary {
 
 .notice button {
 	min-height: 28px;
-	margin-left: 8px;
 	background: none;
 	border-color: #ffffff80;
 	pointer-events: auto;
@@ -776,62 +831,217 @@ summary {
 	}
 }
 
-/* A phone: the views above the panel, and one view at a time. */
-@media (max-width: 700px) {
-	.start h2 {
-		font-size: 26px;
-	}
+/* A phone, upright or on its side. The sizes are in useMedia.ts, and App.tsx sets these two classes. */
 
-	.start ol {
-		flex-direction: column;
-		gap: 12px;
-	}
+/* Big enough for a finger. */
+.small button,
+.small .button,
+.small select,
+.small input:not([type='checkbox']) {
+	min-height: 44px;
+}
 
-	header {
-		flex-wrap: wrap;
-		justify-content: space-between;
-		gap: 6px;
-		padding: 6px 10px;
-	}
+/* With smaller text, an iPhone zooms in on a field. */
+.small select,
+.small input {
+	font-size: 16px;
+}
 
-	header h1:not(:last-child) {
-		display: none;
-	}
+.small .square {
+	width: 44px;
+}
 
-	.file {
-		flex: 1 0 100%;
-		justify-content: space-between;
-		padding: 0;
-		border: 0;
-	}
+.small header {
+	flex-wrap: nowrap;
+	gap: 6px;
+	padding: 3px 8px;
+}
 
-	.switch button:nth-child(2) {
-		display: none;
-	}
+.small header h1:not(:last-child) {
+	display: none;
+}
 
-	.actions {
-		flex-wrap: wrap;
-		gap: 4px;
-	}
+.small header .square {
+	border: 0;
+}
 
-	.actions>*,
-	.tools button {
-		padding: 0 9px;
-	}
+.small .switch,
+.small .tabs {
+	padding: 2px;
+	border-radius: 10px;
+}
 
-	.work {
-		flex-direction: column-reverse;
-	}
+.small .switch {
+	margin: 0 auto;
+}
 
-	aside {
-		flex: 1;
-		width: auto;
-		min-height: 0;
-		border-right: 0;
-		border-top: 1px solid var(--line);
-	}
+.small .switch button {
+	padding: 0 18px;
+}
 
-	.views {
-		flex: 1.5;
-	}
+.small .check,
+.small summary {
+	min-height: 44px;
+	margin-top: 4px;
+}
+
+.small summary {
+	padding-top: 12px;
+}
+
+.small .check input {
+	width: 22px;
+	height: 22px;
+}
+
+/* One row, also at 360 pixels. The list of rooms takes what is left. */
+.small .tools {
+	flex-wrap: nowrap;
+	top: 10px;
+	left: 10px;
+	right: 10px;
+}
+
+.small .tools select {
+	flex: 1;
+	min-width: 0;
+	max-width: 220px;
+}
+
+.small .start h2 {
+	font-size: 26px;
+}
+
+/* Upright: the panel is a sheet at the bottom. It takes its space from the view, so nothing is hidden behind it. */
+
+.sheet .start ol {
+	flex-direction: column;
+	gap: 12px;
+}
+
+.sheet .work {
+	flex-direction: column-reverse;
+}
+
+/* Only the round corners lie over the view. */
+.sheet aside {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	flex-direction: column;
+	width: auto;
+	max-height: 50%;
+	margin-top: -16px;
+	border: 0;
+	border-radius: 16px 16px 0 0;
+	background: #fff;
+	box-shadow: 0 -4px 20px #17202b2e;
+}
+
+/* One height for all tabs, so the plan does not jump when you go to another one. */
+.sheet aside.open {
+	height: 60%;
+	max-height: none;
+}
+
+.sheet .tabs {
+	order: -1;
+	margin: 12px;
+}
+
+.sheet .problems {
+	margin: 4px 16px 0;
+}
+
+.sheet .tab {
+	padding: 6px 16px 20px;
+}
+
+.sheet .legend {
+	bottom: 20px;
+}
+
+.sheet .notice,
+.sheet .look-around {
+	bottom: 52px;
+}
+
+/* What is selected, in two columns to save height. */
+.sheet .selected {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 10px 12px;
+	padding: 8px 16px 16px;
+	border: 0;
+}
+
+.sheet .selected>* {
+	grid-column: 1 / -1;
+	margin: 0;
+}
+
+.sheet .what {
+	display: none;
+}
+
+.sheet .selected h2 {
+	min-height: 44px;
+	padding: 9px 100px 0 0;
+}
+
+.sheet .corner {
+	position: absolute;
+	top: 8px;
+	right: 6px;
+	display: flex;
+}
+
+.sheet .corner button {
+	border: 0;
+}
+
+.sheet .corner .count {
+	margin: 0;
+}
+
+.sheet .selected .field {
+	display: grid;
+	justify-content: stretch;
+	gap: 4px;
+}
+
+.sheet .selected .field:not(:only-of-type),
+.sheet .selected .check {
+	grid-column: auto;
+}
+
+.sheet .selected .check {
+	align-self: end;
+}
+
+.sheet .selected .hint {
+	order: 1;
+}
+
+/* A wall has only one field, so the delete button fits beside it. */
+.sheet .selected .field:only-of-type,
+.sheet .selected .field:only-of-type~.bad {
+	grid-column: auto;
+}
+
+.sheet .selected .bad {
+	align-self: end;
+}
+
+.sheet .field span {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.sheet .field input,
+.sheet .field select {
+	flex: 1;
+	width: 100%;
+	min-width: 0;
 }
